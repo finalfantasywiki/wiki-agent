@@ -140,18 +140,31 @@ describe('planCategoryRenames', () => {
   });
 
   test('errors: no model or text, a missing model, an unconventional name, a missing source', async () => {
-    const plans = await planCategoryRenames(
-      wiki(world),
+    // One call each: in one batch, the shared sources and targets would be duplicates.
+    const plans = await Promise.all(
       [
         { from: 'Category:Pageless', to: IMAGES_NEW },
         { from: IMAGES_OLD, to: IMAGES_NEW, model: 'Category:No such model from Final Fantasy VII' },
         { from: IMAGES_OLD, to: 'Category:Odd name', model: IMAGES_MODEL },
         { from: 'Category:Gone', to: IMAGES_NEW, text: 'x' },
-      ],
-      OPTIONS,
+      ].map(async (request) => (await planCategoryRenames(wiki(world), [request], OPTIONS))[0]!),
     );
     assert.deepEqual(plans.map((plan) => plan.errors.map((error) => error.code)), [['no-text'], ['model-missing'], ['not-conventional'], ['source-missing']]);
     assert.equal(plans[3]?.old, undefined, 'no old page to delete');
+  });
+
+  test('errors: a source or target already in the batch, after normalizing; the first one goes ahead', async () => {
+    const plans = await planCategoryRenames(
+      wiki(world),
+      [
+        { from: IMAGES_OLD, to: IMAGES_NEW, text: 'x' },
+        { from: ARTWORK_OLD, to: IMAGES_NEW.replace('Category:', 'category:').replaceAll(' ', '_'), text: 'x' },
+        { from: IMAGES_OLD, to: ARTWORK_NEW, text: 'x' },
+      ],
+      OPTIONS,
+    );
+    assert.deepEqual(plans.map((plan) => plan.errors.map((error) => error.code)), [[], ['duplicate-target'], ['duplicate-source']]);
+    assert.equal(plans[1]?.errors[0]?.message, `${IMAGES_OLD} is already renamed to ${IMAGES_NEW} in this batch; merging categories isn't supported`);
   });
 
   test('a target that already exists is kept; only the members move', async () => {

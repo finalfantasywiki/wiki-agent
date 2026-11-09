@@ -52,6 +52,8 @@ export interface CategoryRenameOptions {
 
 export type CategoryIssueCode =
   | 'source-missing'
+  | 'duplicate-source'
+  | 'duplicate-target'
   | 'no-text'
   | 'model-missing'
   | 'not-conventional'
@@ -110,9 +112,20 @@ export async function planCategoryRenames(
   const renames = normalized.map((request) => ({ from: request.from, to: request.to }));
 
   const plans: CategoryRenamePlan[] = [];
+  // The first request for a source or target goes ahead; any later one is an error.
+  const sourceOf = new Map<string, string>();
+  const targetOf = new Map<string, string>();
   for (const request of normalized) {
     const errors: CategoryIssue[] = [];
     const warnings: CategoryIssue[] = [];
+    if (targetOf.has(request.from)) {
+      errors.push({ code: 'duplicate-source', message: `${request.from} is already renamed to ${targetOf.get(request.from)} in this batch` });
+    }
+    if (sourceOf.has(request.to)) {
+      errors.push({ code: 'duplicate-target', message: `${sourceOf.get(request.to)} is already renamed to ${request.to} in this batch; merging categories isn't supported` });
+    }
+    if (!targetOf.has(request.from)) targetOf.set(request.from, request.to);
+    if (!sourceOf.has(request.to)) sourceOf.set(request.to, request.from);
     const members = await listCategoryMembers(client, request.from);
     const source = pages.get(request.from);
     if (source?.exists !== true && members.length === 0) {

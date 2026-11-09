@@ -58,7 +58,8 @@ export async function planGalleryCleanup(client: WikiClient, profile: Profile, g
   const answers = options.answers ?? new Map<string, Answer>();
   const settings = profile.galleries;
   if (settings === undefined) throw new GalleryCleanupError(`profile ${profile.name} has no galleries settings`);
-  const categoryFor = (subject: string) => settings.imageCategory.replaceAll('{subject}', subject);
+  // Values come from functions, so "$&" and the like in them are kept as written.
+  const categoryFor = (subject: string) => settings.imageCategory.replaceAll('{subject}', () => subject);
   const moveSections = settings.moveSections.length === 0 ? /(?!)/ : new RegExp(settings.moveSections.map(escapeRegExp).join('|'), 'i');
   const homeOf = (file: string) => Object.entries(settings.fileHomes).find(([words]) => file.toLowerCase().includes(words.toLowerCase()))?.[1];
   const questions: QuestionInput[] = [];
@@ -85,7 +86,7 @@ export async function planGalleryCleanup(client: WikiClient, profile: Profile, g
     const subject = gallerySubject(title);
     const category = categoryFor(subject);
     if (categories.get(category) !== true) {
-      pageCreations.push({ title: category, text: settings.categoryText.replaceAll('{subject}', subject), reason: `for the images kept from ${title}` });
+      pageCreations.push({ title: category, text: settings.categoryText.replaceAll('{subject}', () => subject), reason: `for the images kept from ${title}` });
     }
 
     const parsed = parseGalleryPage(client, page.content);
@@ -158,7 +159,7 @@ export async function planGalleryCleanup(client: WikiClient, profile: Profile, g
   // Only links to deleted pages are removed. A file a staying page links to is kept, never unlinked.
   const unlinked = [...new Set(pageDeletions.map((page) => page.title))];
   const nominated = firstOfEach(nominations, (file) => file.title);
-  const templates = new Map(nominated.map((file) => [file.title, settings.nominateText.replaceAll('{reason}', file.reason)]));
+  const templates = new Map(nominated.map((file) => [file.title, settings.nominateText.replaceAll('{reason}', () => file.reason)]));
   const { edits, leftovers } = await planEdits(client, settings, unlinked, links, tags, templates, titles.filter(isGalleryPage));
   const tagged = new Set(edits.filter((edit) => edit.rewrites.some((rewrite) => rewrite.kind === 'category')).map((edit) => edit.title));
   const nominatedNow = new Set(edits.filter((edit) => edit.rewrites.some((rewrite) => rewrite.kind === 'nominate')).map((edit) => edit.title));

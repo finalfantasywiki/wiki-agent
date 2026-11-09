@@ -158,6 +158,26 @@ describe('leftovers', () => {
     assert.ok(text.includes('[[File:Barret Wallace from FFVII battle render.jpg]]'), 'the plain link inside is still rewritten');
     assert.deepEqual(leftovers.map((leftover) => leftover.line), ['image=Barret_battle render.jpg in prose']);
   });
+
+  test('a longer name that ends with the old one is not a leftover', () => {
+    const renames = [{ from: 'File:Old.png', to: 'File:New.png' }];
+    const text = '[[File:Very Old.png]] [[File:Very_Old.png]] [[File:Bold.png]] [[File:Re-old.png]] [[File:Old.png]]';
+    const { text: after, leftovers } = rewrite(text, renames);
+    assert.equal(after, '[[File:Very Old.png]] [[File:Very_Old.png]] [[File:Bold.png]] [[File:Re-old.png]] [[File:New.png]]');
+    assert.deepEqual(leftovers, []);
+  });
+
+  test('a mention after punctuation or a parameter is still a leftover', () => {
+    const renames = [{ from: 'File:Old.png', to: 'File:New.png' }];
+    const { leftovers } = rewrite('{{T|x=old.png, Other.png}}\n(Old.png)\n"Old.png"', renames);
+    assert.deepEqual(leftovers.map((leftover) => leftover.line), ['{{T|x=old.png, Other.png}}', '(Old.png)', '"Old.png"']);
+  });
+
+  test('a longer category name that starts or ends with the old one is not a leftover', () => {
+    const renames = [{ from: 'Category:Heroes', to: 'Category:Protagonists' }];
+    const { leftovers } = rewrite('{{T|cat=Heroes of Light}}\n{{T|cat=Dark Heroes}}\n{{T|cat=Heroes}}', renames);
+    assert.deepEqual(leftovers.map((leftover) => leftover.line), ['{{T|cat=Heroes}}']);
+  });
 });
 
 describe('several renames in one text', () => {
@@ -175,6 +195,11 @@ describe('several renames in one text', () => {
       { from: 'File:B.png', to: 'File:A.png' },
     ];
     assert.equal(rewrite('[[File:A.png]] <gallery>\nB.png|x\n</gallery> {{T|image=A.png}}', renames).text, '[[File:B.png]] <gallery>\nA.png|x\n</gallery> {{T|image=B.png}}');
+  });
+
+  test('"$" sequences in a new name are kept as written', () => {
+    const renames = [{ from: 'File:Cost.png', to: "File:Cost $& $$ $` $' icon.png" }];
+    assert.equal(rewrite('[[File:Cost.png]] {{T|image=Cost.png}}', renames).text, "[[File:Cost $& $$ $` $' icon.png]] {{T|image=Cost $& $$ $` $' icon.png}}");
   });
 });
 

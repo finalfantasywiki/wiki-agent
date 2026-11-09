@@ -74,9 +74,10 @@ export function rewriteReferences(client: WikiClient, text: string, renames: rea
 
   // Only now put the new names in: until here each rewritten name was a
   // placeholder, so a reference can't be rewritten twice (A → B, then B → C)
-  // and swaps (A ↔ B) work.
+  // and swaps (A ↔ B) work. The name comes from a function so "$&" and the
+  // like in it are kept as written, not read as replacement patterns.
   const leftovers = findLeftovers(current, [...targets.values()].map((target) => target.from));
-  current = state.placeholders.reduce((result, name, index) => result.replaceAll(placeholder(index), name), current);
+  current = state.placeholders.reduce((result, name, index) => result.replaceAll(placeholder(index), () => name), current);
   return { text: unmask(current, regions), rewrites: state.rewrites, leftovers };
 }
 
@@ -254,7 +255,7 @@ function findLeftovers(text: string, titles: readonly string[]): Leftover[] {
   const lines = text.split('\n');
   for (const title of titles) {
     const name = title.slice(title.indexOf(':') + 1);
-    const pattern = new RegExp(namePattern(name));
+    const pattern = new RegExp(namePattern(name, title.startsWith('File:')), 'u');
     for (const line of lines) {
       if (pattern.test(line)) leftovers.push({ from: title, line: line.trim() });
     }
@@ -262,10 +263,21 @@ function findLeftovers(text: string, titles: readonly string[]): Leftover[] {
   return leftovers;
 }
 
-function namePattern(name: string): string {
+/** Characters that can continue a title's word: a name next to one is part of a longer name. */
+const WORD = String.raw`[\p{L}\p{N}_\-'’]`;
+
+/**
+ * Matches `name` only where it isn't the end of a longer name ("Old.png" in
+ * "Very Old.png") or, for categories, its start ("Heroes" in "Heroes of
+ * light"). A file name ends at its extension, so text after it, like " in
+ * prose", only has to not continue that last word.
+ */
+function namePattern(name: string, isFile: boolean): string {
   const [first = '', ...rest] = [...name];
   const firstChar = first.toLowerCase() === first.toUpperCase() ? escape(first) : `[${escape(first.toUpperCase())}${escape(first.toLowerCase())}]`;
-  return firstChar + rest.map((char) => (char === ' ' ? '[ _]' : escape(char))).join('');
+  const before = `(?<!${WORD})(?<!${WORD}[ _])`;
+  const after = isFile ? `(?!${WORD})` : `(?!${WORD})(?![ _]${WORD})`;
+  return before + firstChar + rest.map((char) => (char === ' ' ? '[ _]' : escape(char))).join('') + after;
 }
 
 // --- Helpers -----------------------------------------------------------------------
