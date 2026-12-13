@@ -14,8 +14,8 @@ export function registerProfileReviewTool(server: McpServer, context: ToolContex
     {
       title: 'Check the profile review',
       description:
-        `Whether ${wiki} has had the time its rules give to review this profile (profile.json and guide.md, posted on a wiki page) since it last changed. ` +
-        'Gives the text the user should post on that page when it is missing or out of date. Nothing is posted: the user does that.',
+        `Whether ${wiki} has had the time its rules give to review this profile (profile.json and policy.md, posted on one or two wiki pages) since it last changed. ` +
+        'Gives the text the user should post on each page that is missing or out of date. Nothing is posted: the user does that.',
       inputSchema: z.object({}),
       annotations: READ_ONLY,
     },
@@ -24,11 +24,14 @@ export function registerProfileReviewTool(server: McpServer, context: ToolContex
       const status = await checkProfileReview(client, profile, files);
       if (status === undefined) return json({ state: 'not-required', message: `${profile.name}'s rules don't ask for a public review of the profile.` });
       const days = profile.rules?.profileReview?.days ?? 0;
-      const post = status.state === 'missing' || status.state === 'outdated';
+      const pages = status.pages ?? [{ ...status, files: undefined }];
+      const messages = pages.map((page) => {
+        const message = describeReview(page, days);
+        if (page.state !== 'missing' && page.state !== 'outdated') return message;
+        return `${message}\n\nPost this on ${page.page}:\n\n${reviewText(files, page.files)}`;
+      });
       return {
-        ...text(
-          `${describeReview(status, days)}${post ? `\n\nPost this on ${status.page}, anywhere on the page (the rest of the page can say anything):\n\n${reviewText(files)}` : ''}`,
-        ),
+        ...text(messages.join('\n\n')),
         structuredContent: { ...status },
       };
     },
@@ -38,12 +41,12 @@ export function registerProfileReviewTool(server: McpServer, context: ToolContex
 function describeReview(status: ReviewStatus, days: number): string {
   switch (status.state) {
     case 'missing':
-      return `${status.page} doesn't exist yet. The bot can run ${days} day(s) after the profile is posted there.`;
+      return `${status.page} doesn't exist yet. Posting the required text starts its ${days}-day review.`;
     case 'outdated':
-      return `${status.page} doesn't show the current ${status.differs.join(' and ')}. Once it does, the bot can run ${days} day(s) later.`;
+      return `${status.page} doesn't show the current ${status.differs.join(' and ')}. Updating it starts its ${days}-day review.`;
     case 'waiting':
-      return `${status.page} has shown the current profile since ${status.since}. The ${days}-day review ends at ${status.readyAt}.`;
+      return `${status.page} has shown the required text since ${status.since}. The ${days}-day review ends at ${status.readyAt}.`;
     case 'ready':
-      return `${status.page} has shown the current profile since at least ${status.since}: the ${days}-day review is over.`;
+      return `${status.page} has shown the required text since at least ${status.since}: the ${days}-day review is over.`;
   }
 }
