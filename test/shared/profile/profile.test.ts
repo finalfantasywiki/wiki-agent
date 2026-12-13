@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ProfileError, hasBotPolicy, loadGuide, loadProfile, parseProfile } from '../../../src/shared/profile/profile.ts';
+import { ProfileError, hasBotPolicy, loadPolicy, loadProfile, parseProfile } from '../../../src/shared/profile/profile.ts';
 
 const valid = {
   name: 'example',
@@ -50,9 +50,9 @@ describe('loadProfile', () => {
     assert.deepEqual(profile.rules?.forbiddenTemplates, ['bot-generated']);
   });
 
-  test('loads the guide, if the profile has one', async () => {
-    assert.match((await loadGuide('finalfantasy')) ?? '', /^# Final Fantasy Wiki: naming guide/);
-    assert.equal(await loadGuide('no-such-wiki'), undefined);
+  test('loads the policy, if the profile has one', async () => {
+    assert.match((await loadPolicy('finalfantasy')) ?? '', /^# Omega Mk\.II Bot policy for the Final Fantasy Wiki/);
+    assert.equal(await loadPolicy('no-such-wiki'), undefined);
   });
 
   test('rejects an unknown profile', async () => {
@@ -123,6 +123,14 @@ describe('parseProfile', () => {
       forbiddenTemplates: ['bot-generated'],
     };
     assert.deepEqual(parseProfile(withField('rules', rules), 'test').rules, rules);
+  });
+
+  test('an operator profile can specify a shared policy page', () => {
+    const profileReview = { page: 'User:Example Bot/profiles/Editor', policyPage: 'User:Example Bot/policy', days: 2 };
+    assert.deepEqual(parseProfile(withField('rules', { profileReview }), 'test').rules?.profileReview, profileReview);
+    assert.deepEqual(problemsOf(withField('rules', { profileReview: { ...profileReview, policyPage: '' } })), [
+      'rules.profileReview.policyPage must be a non-empty string (got "")',
+    ]);
   });
 
   test('operating rules are checked', () => {

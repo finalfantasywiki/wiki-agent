@@ -3,7 +3,7 @@
 // stdout carries the protocol, so anything else goes to stderr.
 
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import { loadGuide, loadProfile } from '../shared/profile/profile.ts';
+import { loadPolicy, loadProfile } from '../shared/profile/profile.ts';
 import { createClient } from '../shared/wiki/client.ts';
 import { createServer } from './server.ts';
 
@@ -15,6 +15,6 @@ if (name === undefined) {
 
 const profile = await loadProfile(name);
 const client = createClient({ api: profile.api, contact: profile.userAgentContact, maxlag: profile.rate.maxlag });
-const guide = await loadGuide(name);
-await createServer({ profile, client, ...(guide === undefined ? {} : { guide }) }).connect(new StdioServerTransport());
+const policy = await loadPolicy(name);
+await createServer({ profile, client, ...(policy === undefined ? {} : { policy }) }).connect(new StdioServerTransport());
 console.error(`wiki-agent: serving ${profile.name} (${profile.api}) over stdio, read-only`);

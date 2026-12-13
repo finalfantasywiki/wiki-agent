@@ -1,4 +1,6 @@
-# Final Fantasy Wiki: naming guide
+# Omega Mk.II Bot policy for the Final Fantasy Wiki
+
+This policy applies to everyone who operates Omega Mk.II Bot on the Final Fantasy Wiki. It sets out how the bot names files and categories, when it asks an operator for guidance, and which edits it must leave to human editors.
 
 ## File names
 

@@ -168,22 +168,25 @@ describe('naming tools', () => {
 });
 
 describe('instructions', () => {
-  test('the workflow, then the profile guide when there is one', async () => {
+  test('the workflow, then the profile policy when there is one', async () => {
     assert.equal(mcp.initialized.instructions, WORKFLOW);
-    const guided = await connect(createServer({ profile: await loadProfile('finalfantasy'), client, rules, guide: '# Guide\nUse sprites.' }));
-    assert.equal(guided.initialized.instructions, `${WORKFLOW}\n\n# Guide\nUse sprites.`);
-    await guided.close();
+    const withPolicy = await connect(createServer({ profile: await loadProfile('finalfantasy'), client, rules, policy: '# Policy\nUse sprites.' }));
+    assert.equal(withPolicy.initialized.instructions, `${WORKFLOW}\n\n# Policy\nUse sprites.`);
+    await withPolicy.close();
   });
 });
 
 describe('check_profile_review', () => {
   const reviewPage = 'User:Omega Mk.II Bot/profiles/Technobliterator';
-  const FILES: ReviewedFiles = { 'profile.json': '{}', 'guide.md': '# Guide' };
+  const policyPage = 'User:Omega Mk.II Bot/policy';
+  const FILES: ReviewedFiles = { 'profile.json': '{}', 'policy.md': '# Policy' };
   /** A wiki whose review page has one revision, or none. */
   const reviewWiki = (revision?: { timestamp: string; content: string }) =>
-    fakeWiki(() => ({
-      query: { pages: [revision === undefined ? { title: reviewPage, missing: true } : { title: reviewPage, revisions: [{ revid: 1, ...revision, slots: { main: { content: revision.content } } }] }] },
-    }));
+    fakeWiki((params) => {
+      const title = params.get('titles');
+      const page = revision === undefined ? { title, missing: true } : { title, revisions: [{ revid: 1, ...revision, slots: { main: { content: revision.content } } }] };
+      return { query: { pages: [page] } };
+    });
   const call = async (wiki: ReturnType<typeof reviewWiki>, profile?: Profile) => {
     const server = await connect(createServer({ profile: profile ?? (await loadProfile('finalfantasy')), client: wiki, rules, reviewedFiles: async () => FILES }));
     try {
@@ -197,19 +200,21 @@ describe('check_profile_review', () => {
   test('a missing page: says so, and gives the text to post', async () => {
     const result = await call(reviewWiki());
     assert.equal(result.isError, false);
-    assert.ok(textOf(result).startsWith(`${reviewPage} doesn't exist yet. The bot can run 2 day(s) after`));
-    assert.ok(textOf(result).endsWith(reviewText(FILES)));
+    assert.ok(textOf(result).includes(`Post this on ${reviewPage}:\n\n${reviewText(FILES, ['profile.json'])}\n\n`));
+    assert.ok(textOf(result).endsWith(`Post this on ${policyPage}:\n\n${reviewText(FILES, ['policy.md'])}`));
   });
 
   test('an out-of-date page says which file differs', async () => {
-    const result = await call(reviewWiki({ timestamp: '2026-01-01T00:00:00Z', content: reviewText({ ...FILES, 'guide.md': '# Old' }) }));
-    assert.match(textOf(result), /doesn't show the current guide\.md/);
-    assert.ok(textOf(result).endsWith(reviewText(FILES)));
+    const result = await call(reviewWiki({ timestamp: '2026-01-01T00:00:00Z', content: reviewText({ ...FILES, 'policy.md': '# Old' }) }));
+    assert.match(textOf(result), /doesn't show the current policy\.md/);
+    assert.ok(textOf(result).endsWith(reviewText(FILES, ['policy.md'])));
+    assert.doesNotMatch(textOf(result), /wiki-agent: profile/);
   });
 
   test('a page that has shown the files long enough: ready, with no text to post', async () => {
     const result = await call(reviewWiki({ timestamp: '2026-01-01T00:00:00Z', content: `About the bot.\n${reviewText(FILES)}` }));
-    assert.equal(textOf(result), `${reviewPage} has shown the current profile since at least 2026-01-01T00:00:00Z: the 2-day review is over.`);
+    for (const page of [reviewPage, policyPage]) assert.ok(textOf(result).includes(`${page} has shown the required text since at least 2026-01-01T00:00:00Z`));
+    assert.doesNotMatch(textOf(result), /Post this/);
   });
 
   test('a profile without the rule needs no review', async () => {

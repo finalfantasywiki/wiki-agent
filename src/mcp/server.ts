@@ -39,15 +39,15 @@ export interface ServerContext {
   readonly manifestsDir?: string;
   /** Where answers to questions are saved. Defaults to answers/ in the repo. */
   readonly answersDir?: string;
-  /** The profile's guide (profiles/<name>/guide.md), added to the server's instructions. */
-  readonly guide?: string;
+  /** The profile's policy (profiles/<name>/policy.md), added to the server's instructions. */
+  readonly policy?: string;
   /** The profile's files as the community reviews them; replaceable in tests. Defaults to reading them from disk. */
   readonly reviewedFiles?: () => Promise<ReviewedFiles>;
 }
 
 export function createServer(context: ServerContext): McpServer {
   const { profile, client } = context;
-  const instructions = context.guide === undefined ? WORKFLOW : `${WORKFLOW}\n\n${context.guide}`;
+  const instructions = context.policy === undefined ? WORKFLOW : `${WORKFLOW}\n\n${context.policy}`;
   const server = new McpServer({ name: 'wiki-agent', version: '0.1.0' }, { instructions });
   const tools: ToolContext = {
     profile,

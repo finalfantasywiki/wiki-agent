@@ -68,7 +68,7 @@ Notes on `mwn`: its `read()` / `massQuery()` batch titles but don't follow conti
 
 ```
 docs/design.md        design and decisions (the source of truth)
-profiles/<wiki>/      per-wiki configuration: profile.json, and guide.md (the wiki's naming guide, sent to the LLM);
+profiles/<wiki>/      per-wiki configuration: profile.json, and policy.md (the bot's operating policy, sent to the LLM);
                       credentials.json holds the bot's BotPassword login and is gitignored (never commit it, never
                       print it); credentials.example.json shows its shape
 .mcp.json             registers the MCP server for Claude Code (node directly: npm's banner would break stdio)

@@ -39,10 +39,10 @@ export interface OperatingRules {
    */
   readonly editSummary?: string;
   /**
-   * A wiki page where profile.json and guide.md are posted. The executor runs
-   * only when the page matches them and hasn't changed for `days` days.
+   * Publish profile.json on page and policy.md on policyPage (defaults to page).
+   * Both files must match their published blocks for `days` days.
    */
-  readonly profileReview?: { readonly page: string; readonly days: number };
+  readonly profileReview?: { readonly page: string; readonly policyPage?: string; readonly days: number };
   /** Namespaces (as the wiki names them, "" for main) the bot may create pages in. */
   readonly createPagesIn?: readonly string[];
   /** Templates the bot never adds to a page. */
@@ -120,12 +120,12 @@ export async function loadProfile(name: string): Promise<Profile> {
 }
 
 /**
- * The profile's guide for the LLM (profiles/<name>/guide.md): the wiki's own
- * naming rules and judgement calls. Optional; undefined if there is none.
+ * The profile's policy for the LLM (profiles/<name>/policy.md): the wiki's own
+ * operating limits and naming rules. Optional; undefined if there is none.
  */
-export async function loadGuide(name: string): Promise<string | undefined> {
+export async function loadPolicy(name: string): Promise<string | undefined> {
   try {
-    return await readFile(new URL(`${name}/guide.md`, PROFILES_DIR), 'utf8');
+    return await readFile(new URL(`${name}/policy.md`, PROFILES_DIR), 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
@@ -243,6 +243,7 @@ function parseRules(json: unknown, check: Checker, problems: string[]): Operatin
       : {
           profileReview: {
             page: check.string(review?.page, 'rules.profileReview.page'),
+            ...(review?.policyPage === undefined ? {} : { policyPage: check.string(review.policyPage, 'rules.profileReview.policyPage') }),
             days: check.positiveNumber(review?.days, 'rules.profileReview.days'),
           },
         }),
