@@ -45,7 +45,7 @@
   },
   "rules": {
     "editSummary": "{summary} (operator: [[User:{operator}]])",
-    "profileReview": { "page": "User:Omega Mk.II Bot", "days": 2 },
+    "profileReview": { "page": "User:Omega Mk.II Bot/profiles/Technobliterator", "days": 2 },
     "createPagesIn": ["Category"],
     "forbiddenTemplates": ["bot-generated"]
   }
