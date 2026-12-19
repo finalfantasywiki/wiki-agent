@@ -31,6 +31,8 @@ export interface ReviewView {
   readonly fileDeletions: ReadonlyArray<ReviewFile>;
   readonly fileNominations: ReadonlyArray<ReviewFile>;
   readonly pageCreations: ReadonlyArray<ReviewItem & { readonly text: string }>;
+  readonly pageNominations: readonly ReviewItem[];
+  readonly pageUnlinks: readonly ReviewItem[];
   readonly pageDeletions: ReadonlyArray<ReviewItem & { readonly usedBy: readonly string[] }>;
   readonly tags: { readonly total: number; readonly approved: number };
   readonly edits: number;
@@ -86,13 +88,15 @@ const LABELS: Record<ManifestEntry['kind'], string> = {
   'file-delete': 'File deletions',
   'file-nominate': 'Files to nominate for deletion',
   'page-create': 'Pages to create',
+  'page-nominate': 'Pages to nominate for deletion',
+  'page-unlink': 'Incoming links to remove',
   'page-delete': 'Pages to delete',
   'category-tag': 'Category tags',
 };
 
 export function reviewView(manifest: Manifest): ReviewView {
   const of = <K extends ManifestEntry['kind']>(kind: K) => manifest.entries.filter((entry): entry is Entry<K> => entry.kind === kind);
-  const item = (entry: Entry<'file-delete' | 'file-nominate' | 'page-create' | 'page-delete'>): ReviewItem => ({
+  const item = (entry: Entry<'file-delete' | 'file-nominate' | 'page-create' | 'page-nominate' | 'page-unlink' | 'page-delete'>): ReviewItem => ({
     id: entry.id,
     title: entry.title,
     reason: entry.reason,
@@ -144,6 +148,8 @@ export function reviewView(manifest: Manifest): ReviewView {
     fileDeletions: of('file-delete').map((file) => ({ ...item(file), ...optional({ pageUrl: file.pageUrl, thumbUrl: file.thumbUrl }) })),
     fileNominations: of('file-nominate').map((file) => ({ ...item(file), ...optional({ pageUrl: file.pageUrl, thumbUrl: file.thumbUrl }) })),
     pageCreations: of('page-create').map((page) => ({ ...item(page), text: page.text })),
+    pageNominations: of('page-nominate').map(item),
+    pageUnlinks: of('page-unlink').map(item),
     pageDeletions: of('page-delete').map((page) => ({ ...item(page), usedBy: page.usedBy })),
     tags: { total: tags.length, approved: tags.filter((tag) => tag.approved).length },
     edits: manifest.edits.length,

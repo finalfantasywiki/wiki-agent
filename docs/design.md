@@ -16,7 +16,7 @@ Status: design only. No code or dependencies yet.
 | Auth | BotPasswords (`Special:BotPasswords`). Works on every MediaWiki, and Fandom doesn't offer third-party OAuth consumers. |
 | Redirects | **Suppress** redirects on file moves. Any entry with an unresolved usage is blocked, since without a redirect that usage would break. |
 | Emptied categories | **Delete** the old category page once it has no members and no incoming links |
-| Gallery images | **Nominate, never delete.** An image only galleries show is nominated with the wiki's deletion template (FF Wiki: `{{delete|reason=…}}`, which fills `Category:Nominated for deletion`) and tagged with its subject's image category. Whether to delete is a judgement call editors are better placed to make (they may know a page the image belongs on), so they save images by removing the template, and an admin or a script deletes the rest. The /Gallery pages themselves are still deleted. |
+| Gallery images | **Nominate, never delete.** An image only galleries show is nominated with the wiki's deletion template (FF Wiki: `{{delete|reason=…}}`, which fills `Category:Nominated for deletion`) and tagged with its subject's image category. Whether to delete is a judgement call editors are better placed to make (they may know a page the image belongs on), so they save images by removing the template, and an admin or a script deletes the rest. The bot also nominates galleries, talk pages and redirects. Administrators decide whether to delete them. |
 | Edit rate | Start at 1 edit per 5 s with `maxlag=5`, then tune per profile |
 | API etiquette | Send a descriptive User-Agent with a contact (Fandom returns 403 to default library UAs) |
 | Language | TypeScript (`target: es2025`), run directly by Node 26 LTS (type stripping), tested with `node --test`. Approved: `luaparse` 0.3.1 (Lua 5.1 parser, MIT, no deps), `mwn` 3.0.3 (MediaWiki API client, LGPL-3.0); dev only: `typescript` 7.0.2 (type-check only), `@types/node` 26.6.6, `@types/luaparse` 0.2.13. Candidates (**not yet approved**): `wikiparser-node` (wikitext parser), `@modelcontextprotocol/sdk` (MCP server). |
@@ -27,8 +27,7 @@ Status: design only. No code or dependencies yet.
 ### BotPassword grants (minimal)
 
 - Phase 0: none needed (anonymous reads), or *Basic rights* only for higher API limits.
-- Phase 1+: *High-volume editing*, *Edit existing pages*, *Create, edit, and move pages*, *Upload, replace, and move files*, *Delete pages, revisions, and log entries* (for emptied categories, unused files from rename batches, and /Gallery pages; gallery images are only nominated). Add *Patrol* later for phase 4.
-- `suppressredirect` and `delete` come from the account's groups, not from grants. Check `Special:ListGroupRights` to see whether `bot` has them on the wiki. If it doesn't, the bot account also needs a group that does.
+- Phase 1 gallery cleanup uses *High-volume editing*, *Edit existing pages* and *Create, edit, and move pages* for image categories. The FF Wiki BotPassword deliberately excludes deletion and restoration. Any future task requiring those rights is outside the current scope.
 
 ## Wiki profiles
 
@@ -188,7 +187,7 @@ Read-only tools (phase 0):
 | `get_vocabulary(release?)` | Every release token (with versions, unless version-neutral) and the known types; or one release in full, by ID, token or title. Loaded from the wiki once, on first use, with the profile's cross-check. |
 | `validate_name(names[], originalExtension?)` | Checks up to 50 proposed names against the grammar and vocabulary, reading each into its parts (subject, release, version, type, number) with errors and warnings |
 | `plan_renames(files?, categories?, deletions?, questions?)` | Plans one batch (`planBatch` in `src/tasks/plan-batch.ts`) and saves it as a **manifest**, plus its Markdown rendering with diffs, in `manifests/`. Returns the summary without diffs. **Files** `{from, to, reason?, confidence?}` are validated and numbered. **Categories** `{from, to, model?, text?, related?}` get a new page (from a `model` sibling with the release swapped, from `text`, or from the old page), the profile header, and every member re-tagged; the old page is deleted once empty. **Deletions** `{title, reason, replaceWith?}` are checked to be unused; with `replaceWith`, their usages are pointed at that file instead (a `replacement-missing` error if it doesn't exist, is deleted too, or is the file itself). **Questions** `{about, question}` go to the user; answers the user gave in their own words to earlier questions about the same title are added to them. All page edits are planned in one pass; unresolved usages and leftovers block their entries. The manifest records the request as proposed (before validation and numbering), for `replan`. Opens the review page in hosts that support it. |
-| `plan_gallery_cleanup(galleries[])` | Plans deleting up to 50 /Gallery pages (`planGalleryCleanup` in `src/tasks/gallery-cleanup/`) and saves the manifest like `plan_renames` does, applying the wiki's saved answers. The manifest records the galleries it was planned from, for `replan`. See [Gallery cleanup](#gallery-cleanup). When the plan nominates files, the reply tells the LLM to show them to the user (`get_file_info` with thumbnails) before any are approved. Opens the review page in hosts that support it. |
+| `plan_gallery_cleanup(galleries[], placementsReady?)` | Plans nominations for up to 50 /Gallery pages (`planGalleryCleanup` in `src/tasks/gallery-cleanup/`) and saves the manifest like `plan_renames` does, applying the wiki's saved answers. The manifest records the galleries it was planned from, for `replan`. See [Gallery cleanup](#gallery-cleanup). When the plan nominates files, the reply tells the LLM to show them to the user (`get_file_info` with thumbnails) before any are approved. Opens the review page in hosts that support it. |
 | `answer_question(id, answers[])` | Saves the user's answers to a manifest's questions, by question ID: one of the question's `choices` (`keep`, `nominate`) or `other` with the user's words. Answers are kept per wiki in `answers/<wiki>.json` (gitignored), the latest per title winning, so every later plan applies them. Only what the user said is recorded. |
 | `replan(id)` | Plans a saved manifest again as a new one, from the `request` it recorded (gallery cleanup or renames; manifests from before 2026-11-05 recorded none and can't be): the wiki as it is now, with every saved answer applied, and the user's approvals carried over to the same changes (`carryApprovals`), unless they now have errors. A file rename is the same change when it renames the same file to the same proposed name (a new number alone doesn't count); a category rename, when it has the same old and new names. Opens the review page on the new manifest. |
 | `show_manifest(id, edits?)` | A saved manifest as Markdown; page edits as a list (default), only their count, or full diffs. Opens the review page. |
@@ -217,7 +216,8 @@ Write tools (phase 1+; every one takes an approved manifest ID, never free-form 
      - `x1`, …: files to nominate for deletion (gallery cleanup), with the reason and a preview. The deletion template is added to the file's page in the same edit as its category tag. They never start approved. wiki-agent never deletes them.
      - `c1`, …: category renames, with the new page's text, the members, and what happens to the old page.
      - `n1`, …: pages to create (e.g. a missing image category), with their text. They start approved, and are created before the entries that need them.
-     - `p1`, …: page deletions (galleries, their talk pages, redirects), with the pages still linking to them. Like file deletions, they never start approved, and a page still linking gives an `in-use` error.
+     - `p1`, …: page nominations (`page-nominate`) with a reason and a template edit. Legacy `page-delete` entries remain readable and cannot supply approval for a nomination.
+     - `u1`, …: incoming link removals (`page-unlink`), blocked on unresolved links. Both kinds start unapproved.
      - `t1`, …: category tags added to a page (an image kept from a gallery gets its subject's image category). They start approved.
    - **Request**: what it was planned from, so `replan` can plan it again: the galleries, or the `plan_renames` batch as proposed.
    - **Page edits**: each page's new text, the revision it was planned from, its unified diff, and the entries it's for.
@@ -232,7 +232,7 @@ Write tools (phase 1+; every one takes an approved manifest ID, never free-form 
    4. Re-tag the subcategories.
    5. Delete the approved unused files and replaced copies.
    6. Delete the old categories once they're empty and nothing links to them.
-   7. Delete the approved pages (galleries and the like), after the edits that remove links to them.
+   7. Apply approved gallery page nominations and separately approved incoming link edits. Administrators handle deletion.
 
    Every action is appended to `logs/<id>.jsonl`.
 5. **Undo.** Code replays the log in reverse.
@@ -269,7 +269,9 @@ For each gallery, `planGalleryCleanup` reads its `<gallery>` tags and embedded i
 | `linked` | Only on galleries, but a page that stays links to it (`[[:File:Barret ultimania omega scan.png\|(Scan)]]` in an infobox) | Kept and tagged, with a question pointing it out: add it to its `fileHomes` page if it has one, else show it somewhere that stays. Links to files are never removed. |
 | `missing` | The file doesn't exist | Nothing; the red link goes with the gallery |
 
-Then the gallery, its talk page and redirects to it become page deletions (`p`), and every link to them from pages that stay is removed (see [Link removal](#link-removal)), old forum and talk discussions included: no dead links anywhere. `|gallery=` is removed only on the gallery's own subject page. Each page gets one edit, with links removed and category tags added together. Pages deleted in the same batch don't count as usages or links.
+The planner nominates the gallery, its talk page and redirects using the profile's `nominateText`. It preserves existing content, keeps redirect directives first and skips existing nominations. The gallery reason links to the replacement category with a leading colon.
+
+Incoming links stay intact by default. After the operator confirms all placements for the batch, request a fresh plan with `placementsReady: true`. The planner also checks that all replacement categories already exist and no questions remain. Only then does it plan independent link removals, including forum and talk links. It removes `|gallery=` only on the subject page. Unresolved references block the corresponding link cleanup. Replanning a ready batch checks the categories and questions again.
 
 A subject without an image category gets one: a page to create (`n`), from the profile's `categoryText` with the subject filled in (FF Wiki: `{{category |contains=all |namespace=file |related=[[{subject}]] }}` and `[[Category:Images by character]]`, as on `Category:Images of Tifa Lockhart`). It is created before its images are tagged and before anything is deleted. A gallery becomes a question instead of a plan when the title isn't a /Gallery page or the gallery doesn't exist. A gallery line that isn't a valid file name is a question too. Odd files (e.g. `File:File:MiiCostumeTifaSSBU.webp`) are shown to the user with the other nominations.
 

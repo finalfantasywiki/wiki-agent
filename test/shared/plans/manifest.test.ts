@@ -368,7 +368,7 @@ describe('files to nominate for deletion', () => {
     {
       wiki: 'finalfantasy',
       api: 'https://finalfantasy.fandom.com/api.php',
-      nominations: [{ title: FILE, reason: 'only shown on Tifa Lockhart/Gallery', thumbUrl: 'https://img.test/Only.png' }],
+      nominations: [{ title: FILE, reason: 'only shown on Tifa Lockhart/Gallery', galleries: ['Tifa Lockhart/Gallery'], thumbUrl: 'https://img.test/Only.png' }],
       categoryTags: [{ title: FILE, category: 'Category:Images of Tifa Lockhart' }],
       references: {
         edits: [
@@ -392,11 +392,29 @@ describe('files to nominate for deletion', () => {
     { id: ID, now: NOW },
   );
 
-  test('get x IDs, keep their preview, and never start approved', () => {
+  test('get x IDs, keep their galleries and preview, and never start approved', () => {
     const [x1, t1] = manifest.entries;
     assert.ok(x1?.kind === 'file-nominate');
-    assert.deepEqual([x1.id, x1.title, x1.reason, x1.thumbUrl, x1.approved], ['x1', FILE, 'only shown on Tifa Lockhart/Gallery', 'https://img.test/Only.png', false]);
+    assert.deepEqual(
+      [x1.id, x1.title, x1.reason, x1.galleries, x1.thumbUrl, x1.approved],
+      ['x1', FILE, 'only shown on Tifa Lockhart/Gallery', ['Tifa Lockhart/Gallery'], 'https://img.test/Only.png', false],
+    );
     assert.equal(t1?.id, 't1');
+  });
+
+  test('a nomination without galleries has none, so older manifests still load', () => {
+    const older = buildManifest(
+      {
+        wiki: 'finalfantasy',
+        api: 'https://finalfantasy.fandom.com/api.php',
+        nominations: [{ title: FILE, reason: 'r' }],
+        references: { edits: [], usages: [], leftovers: [], blocked: [] },
+      },
+      { id: ID, now: NOW },
+    );
+    const [x1] = older.entries;
+    assert.ok(x1?.kind === 'file-nominate');
+    assert.equal('galleries' in x1, false);
   });
 
   test("the file page's one edit is for both the nomination and the tag", () => {

@@ -24,6 +24,9 @@ const profile = {
 // Hand-written, in the shape of a wiki's galleries.
 const PAGES: Record<string, string> = {
   'Hero/Gallery': '==Game==\n<gallery>\nOnly here.png\nShared.png\nKept.png\nTagged.png\nMissing.png\nBad<name>.png\nHero guide scan.png\n</gallery>\n==Merchandise==\n<gallery>\nFigure.jpg\n</gallery>',
+  'Hero/Images': '#REDIRECT [[Hero/Gallery]]',
+  'Already/Gallery': '{{ Delete |1=Previously nominated}}\nOriginal.',
+  'Example/Gallery': '<nowiki>{{delete}}</nowiki>',
   'Talk:Hero/Gallery': 'A discussion.',
   'Villain/Gallery': '<gallery>\nShared.png\nVillain kept.png\nVillain guide scan.png\nNominated.png\n</gallery>',
   'Nobody/Gallery': '<gallery>\nKept.png\n</gallery>',
@@ -134,13 +137,14 @@ describe('planGalleryCleanup', async () => {
   test('images only on galleries are nominated, not deleted, noting galleries outside the batch', () => {
     assert.equal(of('file-delete').length, 0);
     assert.deepEqual(
-      of('file-nominate').map(({ id, title, reason }) => ({ id, title, reason })),
+      of('file-nominate').map(({ id, title, reason, galleries }) => ({ id, title, reason, galleries })),
       [
-        { id: 'x1', title: 'File:Only here.png', reason: 'Only shown on Hero/Gallery (gallery page replaced by image categories)' },
+        { id: 'x1', title: 'File:Only here.png', reason: 'Only shown on Hero/Gallery (gallery page replaced by image categories)', galleries: ['Hero/Gallery'] },
         {
           id: 'x2',
           title: 'File:Shared.png',
           reason: "Only shown on Hero/Gallery, Villain/Gallery, Third/Gallery (gallery pages replaced by image categories); Third/Gallery isn't in this batch and would show a red link if the file is deleted first",
+          galleries: ['Hero/Gallery', 'Villain/Gallery', 'Third/Gallery'],
         },
       ],
     );
@@ -157,31 +161,48 @@ describe('planGalleryCleanup', async () => {
     assert.equal(manifest.edits.find((edit) => edit.title === 'File:Nominated.png')?.text, '{{Delete|reason=Already nominated.}}\nAn image.\n\n[[Category:Images of Villain]]');
   });
 
-  test("galleries, their talk pages and redirects are deleted, but not a nominated image's redirects; links from deleted pages do not count", () => {
-    assert.deepEqual(
-      of('page-delete').map(({ title, usedBy }) => ({ title, usedBy })),
-      [
-        { title: 'Hero/Images', usedBy: [] },
-        { title: 'Hero/Gallery', usedBy: [] },
-        { title: 'Talk:Hero/Gallery', usedBy: [] },
-        { title: 'Villain/Gallery', usedBy: ['Fan page'] },
-        { title: 'Nobody/Gallery', usedBy: [] },
-      ],
-    );
-    assert.deepEqual(of('page-delete').find((page) => page.title === 'Villain/Gallery')?.errors.map((error) => error.code), ['in-use']);
+  test('page nominations preserve galleries, talk content and redirect directives without direct deletions', () => {
+    assert.deepEqual(of('page-delete'), []);
+    assert.deepEqual(of('page-nominate').map((entry) => entry.title), [
+      'Hero/Images', 'Hero/Gallery', 'Talk:Hero/Gallery', 'Villain/Gallery', 'Nobody/Gallery',
+    ]);
+    for (const entry of of('page-nominate')) {
+      const edit = manifest.edits.find((item) => item.title === entry.title);
+      assert.deepEqual(edit?.entries, [entry.id]);
+      assert.equal(entry.approved, false);
+      const template = `{{delete|reason=${entry.reason}}}`;
+      const original = PAGES[entry.title];
+      assert.equal(edit?.text, entry.title === 'Hero/Images' ? `${original}\n${template}` : `${template}\n${original}`);
+    }
+    assert.equal(of('page-nominate')[1]?.reason, 'Gallery replaced by [[:Category:Images of Hero]].');
   });
 
-  test("links are removed: the subject's gallery parameter, and a section left empty; links to files stay", () => {
-    const hero = manifest.edits.find((edit) => edit.title === 'Hero');
-    assert.equal(hero?.text, '{{Infobox|name=Hero|bio=[[:File:Hero guide scan.png|(Scan)]]}}\nIntro.\n\n==Story==\nText.');
-    assert.deepEqual(hero?.entries, ['p2']);
-    assert.deepEqual(
-      manifest.usages.map(({ from, page, kind, status }) => [from, page, kind, status]),
-      [
-        ['Hero/Gallery', 'Hero', 'linked', 'rewritten'],
-        ['Villain/Gallery', 'Fan page', 'transcluded', 'unresolved'],
-      ],
-    );
+  test('does not remove incoming links by default', () => {
+    assert.deepEqual(of('page-unlink'), []);
+    assert.ok(!manifest.edits.some((edit) => edit.title === 'Hero'));
+    assert.deepEqual(manifest.usages, []);
+  });
+
+  test('skips existing nominations, but ignores examples inside nowiki', async () => {
+    const plan = await planGalleryCleanup(wiki(), profile, ['Already/Gallery', 'Example/Gallery']);
+    assert.deepEqual(plan.edits.map((edit) => edit.title), ['Example/Gallery']);
+    assert.deepEqual(plan.entries.filter((e) => e.kind === 'page-nominate').map((e) => e.title), ['Example/Gallery']);
+  });
+
+  test('a category planned for creation does not satisfy the link removal prerequisite', async () => {
+    const plan = await planGalleryCleanup(wiki(), profile, ['Already/Gallery'], { placementsReady: true });
+    assert.ok(plan.entries.some((entry) => entry.kind === 'page-create'));
+    assert.ok(!plan.request || plan.request.task !== 'gallery-cleanup' || !plan.request.placementsReady);
+  });
+
+  test('link removal is separate from nomination and unresolved transclusions block only the unlink', async () => {
+    const answers = new Map<string, Answer>([['File:Villain guide scan.png', { about: 'File:Villain guide scan.png', choice: 'keep', answered: 'T' }]]);
+    const plan = await planGalleryCleanup(wiki(), profile, ['Villain/Gallery'], { placementsReady: true, answers });
+    const unlink = plan.entries.find((entry) => entry.kind === 'page-unlink');
+    assert.ok(unlink?.kind === 'page-unlink');
+    assert.deepEqual(unlink.usedBy, ['Fan page']);
+    assert.equal(unlink.errors[0]?.code, 'in-use');
+    assert.deepEqual(plan.entries.find((entry) => entry.kind === 'page-nominate')?.errors, []);
   });
 
   test('every image missing its category is tagged, nominated or not, with one edit per file page', () => {
@@ -225,6 +246,7 @@ describe('planGalleryCleanup', async () => {
 describe('planGalleryCleanup with saved answers', async () => {
   const answered = 'T';
   const answers = new Map<string, Answer>([
+    ['File:Shared.png', { about: 'File:Shared.png', choice: 'keep', answered }],
     ['File:Figure.jpg', { about: 'File:Figure.jpg', choice: 'keep', answered }],
     ['File:Hero guide scan.png', { about: 'File:Hero guide scan.png', choice: 'nominate', answered }],
     ['File:Villain guide scan.png', { about: 'File:Villain guide scan.png', choice: 'other', text: 'Ask the uploader first.', answered }],
@@ -247,6 +269,15 @@ describe('planGalleryCleanup with saved answers', async () => {
   test('"keep" is not asked again, but the image is still tagged', () => {
     assert.ok(!of('question').some((question) => question.about === 'File:Figure.jpg'));
     assert.ok(of('category-tag').some((tag) => tag.title === 'File:Figure.jpg'));
+  });
+
+  test('keeping a gallery-only image removes its nomination but keeps both category tags', () => {
+    const title = 'File:Shared.png';
+    assert.ok(!of('file-nominate').some((file) => file.title === title));
+    assert.equal(of('category-tag').filter((tag) => tag.title === title).length, 2);
+    const edit = manifest.edits.find((page) => page.title === title);
+    assert.ok(edit);
+    assert.doesNotMatch(edit.text, /\{\{delete/i);
   });
 
   test('"nominate" nominates it after all, noting the pages still linking, and still tags it', () => {

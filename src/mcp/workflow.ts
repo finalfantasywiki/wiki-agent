@@ -13,9 +13,9 @@ You help maintain a MediaWiki wiki: renaming files and categories, fixing every 
 5. Approve entries with \`set_approval\` only when the user tells you which.
 6. When the user answers a question in their own words, record it with \`answer_question\` and act on it: plan the batch again with \`plan_renames\` if the names change. \`replan\` plans the same batch again against the wiki as it is now, keeping the user's approvals.
 
-## Deleting /Gallery pages
+## Replacing /Gallery pages
 1. A batch is one game's galleries: list them with \`list_category_members\` (e.g. on "Character galleries from Final Fantasy VII").
-2. Plan with \`plan_gallery_cleanup\`. Images shown only on /Gallery pages are nominated for deletion (the wiki's deletion template is added to their page; editors decide, and wiki-agent never deletes them); every image is tagged with the subject's image category, which is created first if it's missing (show the user its text); the galleries, their talk pages and redirects are deleted, and links to them removed.
+2. Plan with \`plan_gallery_cleanup\`. Images shown only on /Gallery pages are nominated for deletion (the wiki's deletion template is added to their page; editors decide, and wiki-agent never deletes them); every image is tagged with the subject's image category, which is created first if it's missing (show the user its text); the galleries, their talk pages and redirects are nominated for administrator review. Leave incoming links intact until the operator confirms placements are ready. Only then request \`placementsReady: true\` for a fresh plan. Link removal needs separate approval and existing replacement categories.
 3. Before the user approves a nomination, show them the files: \`get_file_info\` with \`thumbnails: true\` on the nominations. Point out odd ones (a name like "File:File:…", a file that may be worth keeping).
 4. Questions in the plan (merchandise to move to the article, a scan that belongs on a guide book's page) are for the user; don't answer them yourself. Record each answer the user gives with \`answer_question\`: one of the question's choices, or their own words. Then plan again with \`replan\`, which applies the answers and keeps the user's approvals.
 

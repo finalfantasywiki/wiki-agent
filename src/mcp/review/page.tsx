@@ -87,6 +87,8 @@ function ReviewPage() {
         fileDeletions: update(before.fileDeletions),
         fileNominations: update(before.fileNominations),
         pageCreations: update(before.pageCreations),
+        pageNominations: update(before.pageNominations),
+        pageUnlinks: update(before.pageUnlinks),
         pageDeletions: update(before.pageDeletions),
       });
     }, `${approved ? 'Approved' : 'Unapproved'} ${ids.length} entr${ids.length === 1 ? 'y' : 'ies'}.`);
@@ -158,6 +160,23 @@ function ReviewPage() {
           ))}
         </>
       )}
+      {([
+        ['Pages to nominate for deletion', view.pageNominations],
+        ['Incoming links to remove', view.pageUnlinks],
+      ] as const).map(([title, items]) => items.length > 0 && (
+        <section key={title}>
+          <Heading title={title} items={items} {...page} />
+          <ul className="plain">
+            {items.map((item) => (
+              <li key={item.id}>
+                <Approval item={item} {...page} />
+                <div>{item.title}<span className="muted"> · {item.reason}</span></div>
+                {item.errors.map((error) => <div className="error" key={error}>{error}</div>)}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
       {view.pageDeletions.length > 0 && (
         <>
           <Heading title="Pages to delete" items={view.pageDeletions} {...page} />
