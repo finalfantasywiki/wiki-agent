@@ -14,7 +14,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { createPatch } from 'diff';
-import { placeGalleryImage, type ImagePlacement } from '../wikitext/image-placement.ts';
+import { placeImages, layouts, type ImagePlacement } from '../wikitext/image-placement.ts';
 import { z } from 'zod';
 import { ChoiceSchema, type Choice } from './answers.ts';
 import type { ReferencePlan } from './reference-edits.ts';
@@ -126,6 +126,7 @@ const ImagePlacementEntry = z.object({
   sha1: z.string().regex(/^[a-f0-9]{40}$/),
   anchor: z.string(),
   line: z.string(),
+  layout: z.enum(layouts).optional(),
   approved: z.boolean(),
   errors: Issues,
   warnings: Issues,
@@ -477,17 +478,23 @@ export function buildManifest(input: ManifestInput, options: { id?: string; now?
     entries: [...new Set(edit.rewrites.flatMap((rewrite) => entriesFor.get(rewrite.kind === 'nominate' ? `nominate\n${rewrite.from}` : rewrite.from) ?? []))],
   }));
 
-  // A placement owns the entire page edit. Never mix it with other rewrites.
-  for (const placement of input.imagePlacements ?? []) {
-    const { title, revid, timestamp, content, file, sha1, anchor, line } = placement;
-    if (edits.some((edit) => edit.title === title)) throw new ManifestError('Only one placement edit per page is supported.');
-    const text = placeGalleryImage(content, placement);
-    const id = next('i');
-    entries.push({ kind: 'image-placement', id, title, revid, file, sha1, anchor, line, approved: false, errors: [], warnings: [] });
+  // Group by original revision. No placement can share a page with another task.
+  const groups = Map.groupBy(input.imagePlacements ?? [], (placement) => placement.title);
+  for (const [title, images] of groups) {
+    const { revid, timestamp, content } = images[0]!;
+    if (edits.some((edit) => edit.title === title) ||
+        images.some((i) => i.revid !== revid || i.content !== content || i.timestamp !== timestamp)) {
+      throw new ManifestError('Placements require one unmodified base revision per page.');
+    }
+    const { text, rewrites } = placeImages(content, title, images);
+    const ids = images.map(({ file, sha1, anchor, line, layout }) => {
+      const id = next('i');
+      entries.push({ kind: 'image-placement', id, title, revid, file, sha1, anchor, line, layout, approved: false, errors: [], warnings: [] });
+      return id;
+    });
     edits.push({
-      title, revid, timestamp, text, entries: [id],
+      title, revid, timestamp, text, entries: ids, rewrites,
       diff: createPatch(title, content + '\n', text + '\n', `revision ${revid}`, 'planned'),
-      rewrites: [{ kind: 'gallery', from: title, before: anchor, after: anchor + line + '\n' }],
     });
   }
 
@@ -571,7 +578,7 @@ export function carryApprovals(previous: Manifest, next: Manifest): Manifest {
  */
 function changeKey(entry: Exclude<ManifestEntry, { kind: 'question' }>): string {
   if (entry.kind === 'image-placement') {
-    return JSON.stringify([entry.kind, entry.title, entry.revid, entry.file, entry.sha1, entry.anchor, entry.line]);
+    return JSON.stringify([entry.kind, entry.title, entry.revid, entry.file, entry.sha1, entry.anchor, entry.line, entry.layout ?? 'gallery']);
   }
   const title =
     entry.kind === 'file-rename' ? `${entry.from}\n${entry.requested}`

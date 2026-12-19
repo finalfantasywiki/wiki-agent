@@ -102,7 +102,7 @@ export function reviewView(manifest: Manifest): ReviewView {
     id: entry.id,
     title: entry.title,
     reason: entry.kind === 'image-placement'
-      ? `Insert “${entry.line}” after “${entry.anchor.trimEnd().split('\n').at(-1)}” (revision ${entry.revid})`
+      ? `Insert “${entry.line}” ${entry.layout && entry.layout !== 'gallery' ? '(' + entry.layout + ') before' : 'after'} “${entry.anchor.trimEnd().split('\n').at(-1)?.slice(0, 90)}” (revision ${entry.revid})`
       : entry.reason,
     approved: entry.approved,
     errors: entry.errors.map((error) => error.message),

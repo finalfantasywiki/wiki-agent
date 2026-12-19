@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createPatch } from 'diff';
-import { buildManifest, carryApprovals, setApproval } from '../../../src/shared/plans/manifest.ts';
+import { buildManifest, carryApprovals, setApproval, type ImagePlacementInput } from '../../../src/shared/plans/manifest.ts';
 import { loadProfile } from '../../../src/shared/profile/profile.ts';
 import { reviewText } from '../../../src/shared/profile/review.ts';
 import { createPageExecutor } from '../../../src/shared/wiki/execute.ts';
@@ -45,7 +45,7 @@ async function setup(original = 'Original') {
   const client = fakeWiki((params) => {
     if (params.get('action') === 'query') {
       const title = params.get('titles')!;
-      if (params.has('iiprop')) return { query: { pages: [{ title, imageinfo: [{ sha1: controls.sha1 }] }] } };
+      if (params.has('iiprop')) return { query: { pages: title.split('|').map((name) => ({ title: name, imageinfo: [{ sha1: controls.sha1 }] })) } };
       const page = state.get(title);
       const revisions = page ? [{ revid: page.revid, timestamp, slots: { main: { content: page.content } } }] : [];
       return { query: { pages: [page ? { title, revisions } : { title, missing: true }] } };
@@ -249,7 +249,7 @@ test('placement requires approval, inserts one line and can be undone', async ()
   const approved = setApproval(plan, ['i1'], true);
   assert.equal((await executor.executePage(approved, placement.title))[0]?.status, 'verified');
   assert.equal(writes[0]?.get('text'), anchor + 'Hero sprites.png|Sprites.\nBanner.png|Banner.\n</gallery>');
-  assert.match(writes[0]!.get('summary')!, /Add image to gallery .* by Editor$/);
+  assert.match(writes[0]!.get('summary')!, /Place images .* by Editor$/);
   assert.equal((await executor.undo(approved))[0]?.status, 'verified');
   assert.equal(state.get(placement.title)?.content, placement.content);
 });
@@ -274,7 +274,7 @@ test('reject ambiguous, inactive, duplicate or unsafe gallery insertions', () =>
   for (const line of ['Other.png|Sprites.', placement.line + '\nMore', 'Hero sprites.png|{{template}}', 'Hero sprites.png|</gallery>']) {
     assert.throws(() => placementPlan({ ...placement, line }), /plain caption/);
   }
-  assert.throws(() => placementPlan(placement, placement), /one placement/);
+  assert.throws(() => placementPlan(placement, placement), /Duplicate placement/);
 });
 
 test('batch skips replaced images and rejects unrelated edits even with a matching diff', async () => {
@@ -289,4 +289,42 @@ test('batch skips replaced images and rejects unrelated edits even with a matchi
   edit.diff = createPatch(edit.title, placement.content + '\n', edit.text + '\n', 'revision 10', 'planned');
   await assert.rejects(executor.executeBatch(plan), /outside the image placement/);
   assert.equal(writes.length, 0);
+});
+
+test('separate placements share one verified write only after every approval and checksum matches', async () => {
+  const content = 'Story.\nFooter.\nEnd';
+  const first = { ...placement, content, layout: 'left' as const, anchor: 'Story.\n' };
+  const second = { ...placement, content, file: 'File:Art.png', line: 'Art.png|Art.', layout: 'section' as const, anchor: 'Footer.\n' };
+  const build = (sha1: string) => buildManifest({
+    wiki: profile.name, api: profile.api, imagePlacements: [first, { ...second, sha1 }],
+    references: { edits: [], usages: [], leftovers: [], blocked: [] },
+  });
+  const { executor, state, writes } = await setup(content);
+  state.set(first.title, { content, revid: 10 });
+  const plan = build(first.sha1);
+  assert.equal(plan.edits.length, 1);
+  assert.equal((await executor.executeBatch(setApproval(plan, ['i1'], true)))[0]?.status, 'skipped');
+  const changed = setApproval(build('b'.repeat(40)), ['i1', 'i2'], true);
+  assert.equal((await executor.executeBatch(changed))[0]?.reason, 'missing or changed image');
+  assert.equal(writes.length, 0);
+  const approved = setApproval(plan, ['i1', 'i2'], true);
+  assert.equal((await executor.executeBatch(approved))[0]?.status, 'verified');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0]?.get('text'), '[[File:Hero sprites.png|thumb|left|Sprites.]]\nStory.\n==Gallery==\n<gallery>\nArt.png|Art.\n</gallery>\n\nFooter.\nEnd');
+  assert.equal((await executor.undo(approved))[0]?.status, 'verified');
+});
+
+test('grouped layouts preserve file order, reject conflicting anchors and guard against duplicate galleries', () => {
+  const first = { ...placement, anchor: 'Story.\n', content: 'Story.\nEnd', layout: 'multiple' as const };
+  const second = { ...first, file: 'File:Art.png', line: 'Art.png|Art.' };
+  const build = (imagePlacements: ImagePlacementInput[]) =>
+    buildManifest({ wiki: profile.name, api: profile.api, imagePlacements, references: { edits: [], usages: [], leftovers: [], blocked: [] } });
+  assert.match(build([first, second]).edits[0]!.text, /\|image1=Hero sprites.png\n\|caption1=Sprites.\n\|image2=Art.png\n\|caption2=Art.\n}}\nStory/);
+  assert.throws(() => build([first, { ...second, layout: 'left' }]), /Conflicting/);
+  assert.throws(() => build([first, { ...second, revid: 11 }]), /base revision/);
+  assert.throws(() => build([{ ...first, layout: 'section', content: '==Gallery==\nStory.\nEnd' }]), /already exists/);
+  const block = build([{ ...second, layout: 'block', content: 'Story.\n[[File:More Art.png]]' }]);
+  assert.ok(block.edits[0]!.text.startsWith('<gallery>\nArt.png|Art.\n</gallery>'));
+  const gallery = placementPlan(placement, { ...placement, file: second.file, line: 'Art.png|Card [chi].' });
+  assert.ok(gallery.edits[0]!.text.includes('Hero sprites.png|Sprites.\nArt.png|Card [chi].'));
 });
