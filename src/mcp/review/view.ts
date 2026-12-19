@@ -31,6 +31,7 @@ export interface ReviewView {
   readonly fileDeletions: ReadonlyArray<ReviewFile>;
   readonly fileNominations: ReadonlyArray<ReviewFile>;
   readonly pageCreations: ReadonlyArray<ReviewItem & { readonly text: string }>;
+  readonly imagePlacements: readonly ReviewItem[];
   readonly pageNominations: readonly ReviewItem[];
   readonly pageUnlinks: readonly ReviewItem[];
   readonly pageDeletions: ReadonlyArray<ReviewItem & { readonly usedBy: readonly string[] }>;
@@ -88,6 +89,7 @@ const LABELS: Record<ManifestEntry['kind'], string> = {
   'file-delete': 'File deletions',
   'file-nominate': 'Files to nominate for deletion',
   'page-create': 'Pages to create',
+  'image-placement': 'Image placements',
   'page-nominate': 'Pages to nominate for deletion',
   'page-unlink': 'Incoming links to remove',
   'page-delete': 'Pages to delete',
@@ -96,10 +98,12 @@ const LABELS: Record<ManifestEntry['kind'], string> = {
 
 export function reviewView(manifest: Manifest): ReviewView {
   const of = <K extends ManifestEntry['kind']>(kind: K) => manifest.entries.filter((entry): entry is Entry<K> => entry.kind === kind);
-  const item = (entry: Entry<'file-delete' | 'file-nominate' | 'page-create' | 'page-nominate' | 'page-unlink' | 'page-delete'>): ReviewItem => ({
+  const item = (entry: Entry<'file-delete' | 'file-nominate' | 'page-create' | 'image-placement' | 'page-nominate' | 'page-unlink' | 'page-delete'>): ReviewItem => ({
     id: entry.id,
     title: entry.title,
-    reason: entry.reason,
+    reason: entry.kind === 'image-placement'
+      ? `Insert “${entry.line}” after “${entry.anchor.trimEnd().split('\n').at(-1)}” (revision ${entry.revid})`
+      : entry.reason,
     approved: entry.approved,
     errors: entry.errors.map((error) => error.message),
   });
@@ -148,6 +152,7 @@ export function reviewView(manifest: Manifest): ReviewView {
     fileDeletions: of('file-delete').map((file) => ({ ...item(file), ...optional({ pageUrl: file.pageUrl, thumbUrl: file.thumbUrl }) })),
     fileNominations: of('file-nominate').map((file) => ({ ...item(file), ...optional({ pageUrl: file.pageUrl, thumbUrl: file.thumbUrl }) })),
     pageCreations: of('page-create').map((page) => ({ ...item(page), text: page.text })),
+    imagePlacements: of('image-placement').map(item),
     pageNominations: of('page-nominate').map(item),
     pageUnlinks: of('page-unlink').map(item),
     pageDeletions: of('page-delete').map((page) => ({ ...item(page), usedBy: page.usedBy })),

@@ -30,6 +30,7 @@ export function renderManifest(manifest: Manifest, options: RenderOptions = {}):
   const deletions = of('file-delete');
   const nominations = of('file-nominate');
   const pageCreations = of('page-create');
+  const placements = of('image-placement');
   const pageNominations = of('page-nominate');
   const pageUnlinks = of('page-unlink');
   const pageDeletions = of('page-delete');
@@ -133,6 +134,12 @@ export function renderManifest(manifest: Manifest, options: RenderOptions = {}):
     }
   }
 
+  if (placements.length) {
+    out.push('## Image placements', '', '| ID | Approved | Destination | Revision | Gallery line | Issues |', '|---|---|---|---|---|---|');
+    for (const entry of placements) out.push(row([entry.id, mark(entry), entry.title, String(entry.revid), escapeHtml(entry.line), codes(entry)]));
+    out.push('');
+  }
+
   if (pageNominations.length > 0) {
     out.push('## Pages to nominate for deletion', '', 'The nomination template preserves the existing page for administrator review.', '');
     if (manifest.request?.task === 'gallery-cleanup' && !manifest.request.placementsReady) {
@@ -208,13 +215,14 @@ function summary(manifest: Manifest): string[] {
     'file-delete': 'Deletions',
     'file-nominate': 'Nominated for deletion',
     'page-create': 'Pages to create',
+    'image-placement': 'Image placements',
     'page-nominate': 'Pages to nominate for deletion',
     'page-unlink': 'Incoming links to remove',
     'page-delete': 'Pages to delete',
     'category-tag': 'Category tags',
   };
   const lines = ['| | Entries | Approved | With errors |', '|---|---|---|---|'];
-  for (const kind of ['question', 'category-rename', 'file-rename', 'file-delete', 'file-nominate', 'page-create', 'page-nominate', 'page-unlink', 'page-delete', 'category-tag'] as const) {
+  for (const kind of ['question', 'category-rename', 'file-rename', 'file-delete', 'file-nominate', 'page-create', 'image-placement', 'page-nominate', 'page-unlink', 'page-delete', 'category-tag'] as const) {
     const count = counts.get(kind);
     if (count === undefined) continue;
     lines.push(kind === 'question' ? row([label[kind], String(count.total), '', '']) : row([label[kind], String(count.total), String(count.approved), String(count.withErrors)]));

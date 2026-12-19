@@ -13,6 +13,8 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { createPatch } from 'diff';
+import { placeGalleryImage, type ImagePlacement } from '../wikitext/image-placement.ts';
 import { z } from 'zod';
 import { ChoiceSchema, type Choice } from './answers.ts';
 import type { ReferencePlan } from './reference-edits.ts';
@@ -115,6 +117,19 @@ const PageDeleteEntry = z.object({
 
 /** A template edit and incoming-link cleanup have separate approvals. */
 const PageNominateEntry = PageDeleteEntry.omit({ usedBy: true }).extend({ kind: z.literal('page-nominate') });
+const ImagePlacementEntry = z.object({
+  kind: z.literal('image-placement'),
+  id: z.string(),
+  title: z.string().min(1),
+  revid: z.number().int().positive(),
+  file: z.string(),
+  sha1: z.string().regex(/^[a-f0-9]{40}$/),
+  anchor: z.string(),
+  line: z.string(),
+  approved: z.boolean(),
+  errors: Issues,
+  warnings: Issues,
+});
 const PageUnlinkEntry = PageDeleteEntry.extend({ kind: z.literal('page-unlink') });
 
 /** A category to add to a page, e.g. a kept image's character category. */
@@ -143,7 +158,7 @@ const QuestionEntry = z.object({
   ...Preview,
 });
 
-const Entry = z.discriminatedUnion('kind', [FileRenameEntry, FileDeleteEntry, FileNominateEntry, CategoryRenameEntry, PageCreateEntry, PageDeleteEntry, PageNominateEntry, PageUnlinkEntry, CategoryTagEntry, QuestionEntry]);
+const Entry = z.discriminatedUnion('kind', [FileRenameEntry, FileDeleteEntry, FileNominateEntry, CategoryRenameEntry, PageCreateEntry, PageDeleteEntry, PageNominateEntry, ImagePlacementEntry, PageUnlinkEntry, CategoryTagEntry, QuestionEntry]);
 
 const Rewrite = z.object({ kind: z.enum(['embed', 'link', 'category', 'gallery', 'template', 'nominate']), from: z.string(), before: z.string(), after: z.string() });
 
@@ -270,7 +285,16 @@ export interface QuestionInput extends PreviewInput {
   readonly answer?: string;
 }
 
+export interface ImagePlacementInput extends ImagePlacement {
+  title: string;
+  revid: number;
+  timestamp: string;
+  content: string;
+  sha1: string;
+}
+
 export interface ManifestInput {
+  readonly imagePlacements?: readonly ImagePlacementInput[];
   readonly wiki: string;
   readonly api: string;
   readonly files?: readonly FileRenameInput[];
@@ -453,6 +477,20 @@ export function buildManifest(input: ManifestInput, options: { id?: string; now?
     entries: [...new Set(edit.rewrites.flatMap((rewrite) => entriesFor.get(rewrite.kind === 'nominate' ? `nominate\n${rewrite.from}` : rewrite.from) ?? []))],
   }));
 
+  // A placement owns the entire page edit. Never mix it with other rewrites.
+  for (const placement of input.imagePlacements ?? []) {
+    const { title, revid, timestamp, content, file, sha1, anchor, line } = placement;
+    if (edits.some((edit) => edit.title === title)) throw new ManifestError('Only one placement edit per page is supported.');
+    const text = placeGalleryImage(content, placement);
+    const id = next('i');
+    entries.push({ kind: 'image-placement', id, title, revid, file, sha1, anchor, line, approved: false, errors: [], warnings: [] });
+    edits.push({
+      title, revid, timestamp, text, entries: [id],
+      diff: createPatch(title, content + '\n', text + '\n', `revision ${revid}`, 'planned'),
+      rewrites: [{ kind: 'gallery', from: title, before: anchor, after: anchor + line + '\n' }],
+    });
+  }
+
   return ManifestSchema.parse({
     version: 1,
     id: options.id ?? randomUUID(),
@@ -513,6 +551,7 @@ export function setApproval(manifest: Manifest, ids: readonly string[], approved
  * approval, unless it now has errors. Other entries keep their defaults.
  */
 export function carryApprovals(previous: Manifest, next: Manifest): Manifest {
+  if (previous.wiki !== next.wiki || previous.api !== next.api) return next;
   const approvals = new Map(previous.entries.flatMap((entry) => (entry.kind === 'question' ? [] : [[changeKey(entry), entry.approved] as const])));
   return {
     ...next,
@@ -531,6 +570,9 @@ export function carryApprovals(previous: Manifest, next: Manifest): Manifest {
  * different name does.
  */
 function changeKey(entry: Exclude<ManifestEntry, { kind: 'question' }>): string {
+  if (entry.kind === 'image-placement') {
+    return JSON.stringify([entry.kind, entry.title, entry.revid, entry.file, entry.sha1, entry.anchor, entry.line]);
+  }
   const title =
     entry.kind === 'file-rename' ? `${entry.from}\n${entry.requested}`
     : entry.kind === 'category-rename' ? `${entry.from}\n${entry.to}`

@@ -4,7 +4,15 @@ An LLM-driven maintenance bot for MediaWiki wikis. The LLM (Claude, via Claude C
 
 The tool is generic. Everything specific to one wiki lives in a **wiki profile**. The first profile is the Final Fantasy Wiki.
 
-Status: design only. No code or dependencies yet.
+Phase 1 has started with BotPassword authentication in `src/shared/wiki/auth.ts`. The MCP server still plans anonymously. `src/shared/wiki/execute.ts` provides an offline-tested executor for existing pages. Live execution is not enabled.
+
+### Current execution scope
+
+Use one executor per authenticated session. `executePage` selects one exact title and `executeBatch` processes the manifest's page edits sequentially. Both check public review, session rights, approvals, rules and base revisions. They support category tags, nominations and approved gallery link removal. A page with partial approvals is skipped in full. Page creation, moves and deletion are outside this first implementation.
+
+An `image-placement` entry (`i1`, …) owns a single existing-page edit. Supply `imagePlacements` to `buildManifest` with the original page and an exact anchor ending inside a gallery. The entry starts unapproved. Approval carries over only for the same wiki, destination, revision, file, SHA-1, anchor and line. Execution regenerates the insertion and checks the image before saving. This first version accepts one plain captioned line per page. Placement never enables incoming-link removal automatically.
+
+The executor records attempts and verified revisions in `logs/<id>.jsonl`. After the first attempt, changing the manifest requires a new plan. An uncertain write stops the run until the log can be reconciled. `undo` walks verified edits in reverse, skips newer revisions and checks the restored text against the original content hash. Rate limiting and concurrency protection apply within one executor instance.
 
 ## Decisions
 
@@ -35,7 +43,7 @@ A profile is a config directory per wiki (e.g. `profiles/finalfantasy/`). The co
 
 Besides `profile.json`, a profile can have a `policy.md` describing the bot's operating limits and naming rules, written for the LLM (which subject spelling, which type, when to ask). The MCP server sends it as part of its instructions, after a generic workflow (look at each file, validate names, plan in batches, ask rather than guess, delete unused files, approve only when told).
 
-The bot's login lives in the profile's `credentials.json`, which git ignores (`profiles/*/credentials.json`): `username` is the BotPassword login name (`<account>@<bot password name>`, e.g. `Omega Mk.II Bot@wiki-agent` on the FF Wiki) and `password` the generated bot password. `operator` is the wiki username of the person running the bot, which goes in edit summaries where the profile's `rules.editSummary` asks for it. It lives here rather than in the shared profile because whoever holds the login is the one running the bot. Copy `credentials.example.json` to start one. Phase 0 doesn't read it; login comes in phase 1.
+The bot's login lives in the profile's `credentials.json`, which git ignores (`profiles/*/credentials.json`): `username` is the BotPassword login name (`<account>@<bot password name>`, e.g. `Omega Mk.II Bot@wiki-agent` on the FF Wiki) and `password` the generated bot password. `operator` is the wiki username of the person running the bot, which goes in edit summaries where the profile's `rules.editSummary` asks for it. It lives here rather than in the shared profile because whoever holds the login is the one running the bot. Copy `credentials.example.json` to start one. Only the dedicated authentication check reads it. The check verifies the session identity, a CSRF token and the effective `bot` and `edit` rights without editing any pages.
 
 | Field | Purpose |
 |---|---|

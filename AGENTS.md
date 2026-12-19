@@ -6,7 +6,7 @@ Instructions for AI coding agents working in this repo. The full design is in [d
 
 wiki-agent is an LLM-driven maintenance bot for MediaWiki wikis, exposed as an MCP server. The LLM proposes *what* to do (names, targets). Deterministic code does *how* (finding usages, diffs, throttled edits, undo). All wiki-specific settings live in a **profile** (`profiles/<wiki>/`). The first profile is the Final Fantasy Wiki (`finalfantasy.fandom.com`).
 
-Current phase: **0 (read-only)**. See "Phase 0 scope" and "Build steps" in the design doc.
+Current phase: **1 (authentication and offline executor tests)**. The MCP planning server remains anonymous and read-only. Test execution and undo only against fake wikis.
 
 ## Commands
 
@@ -56,7 +56,8 @@ Notes on `mwn`: its `read()` / `massQuery()` batch titles but don't follow conti
 
 ## Wiki safety
 
-- **Phase 0 never writes to any wiki.** No login, and no API call that edits, moves, uploads, or deletes.
+- **Phase 1 currently permits login checks only when requested.** Keep authenticated sessions separate from planning. No API call that edits, moves, uploads, or deletes.
+- Image placements require separate approval for one gallery line on an existing page. Verify the base revision and file checksum.
 - Gallery cleanup only nominates files, galleries, talk pages and redirects for administrator review. Keep incoming links until replacement categories exist and the operator confirms placements are ready. The FF Wiki bot deliberately lacks deletion rights.
 - A profile's `rules` (edit summary naming the operator, public review of profile changes, where pages may be created, forbidden templates) are the community's conditions for running the bot. Don't weaken them, and don't plan around them.
 - Every request sends a descriptive User-Agent with a contact. Fandom returns 403 to default ones.

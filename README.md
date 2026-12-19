@@ -4,7 +4,7 @@ An LLM-driven maintenance bot for MediaWiki wikis. You describe a job to Claude,
 
 wiki-agent runs as an MCP server, so it works from Claude Code or Claude Desktop. It works with any MediaWiki wiki through a per-wiki **profile**. The first profile is the [Final Fantasy Wiki](https://finalfantasy.fandom.com).
 
-> **Status:** early development, phase 0 (read-only). It doesn't edit wikis yet.
+> **Phase 1 is underway.** BotPassword authentication and an offline-tested executor for approved existing-page edits are available as library modules. The library can plan one image insertion per existing gallery page for separate approval. The MCP server remains anonymous and read-only.
 
 ## What it will do
 
@@ -40,7 +40,7 @@ See [docs/design.md](docs/design.md) for the full design.
 npm install
 ```
 
-The bot's login goes in `profiles/<wiki>/credentials.json`, which git ignores. Create a bot password on the wiki's `Special:BotPasswords`, then copy `credentials.example.json` next to it and fill in the login name (`<account>@<bot password name>`) and password. The read-only phase doesn't use it yet.
+The bot's login goes in `profiles/<wiki>/credentials.json`, which git ignores. Create a bot password on the wiki's `Special:BotPasswords`, then copy `credentials.example.json` next to it and fill in the login name (`<account>@<bot password name>`) and generated password. Set `operator` to the human operator’s wiki username. Only the separate authentication module uses this file.
 
 ## Development
 
@@ -64,8 +64,8 @@ There's no build step: Node runs the TypeScript sources directly. If you use VS 
 
 | Phase | Scope | Status |
 |---|---|---|
-| 0 | Read-only: vocabulary, name validation, usage finding, manifests, MCP server, dry runs (one category's renames, one gallery's cleanup) | In progress |
-| 1 | Execute and undo manifests | Planned |
+| 0 | Read-only: vocabulary, name validation, usage finding, manifests, MCP server, dry runs (one category's renames, one gallery's cleanup) | Implemented |
+| 1 | BotPassword authentication, manifest execution and undo | In progress (existing-page edits tested offline) |
 | 2 | Batch renames by convention across larger categories | Planned |
 | 3 | Template reformatting | Planned |
 | 4 | Lua module review and refactoring | Planned |
