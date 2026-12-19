@@ -11,7 +11,8 @@ import { applyRules } from '../plans/rules.ts';
 import { hasBotPolicy, parseProfile } from '../profile/profile.ts';
 import { checkProfileReview, loadReviewedFiles, type ReviewedFiles } from '../profile/review.ts';
 import type { BotSession } from './auth.ts';
-import { placeGalleryImage } from '../wikitext/image-placement.ts';
+import { isDeepStrictEqual } from 'node:util';
+import { placeImages } from '../wikitext/image-placement.ts';
 import { getFileInfo, getPages } from './read.ts';
 
 type Edit = Manifest['edits'][number];
@@ -50,15 +51,16 @@ function digest(text: string): string {
 function approvedEdit(edit: Edit, byId: Map<string, ManifestEntry>, pending: Set<string>, unlinkReady: boolean): boolean {
   if (!edit.entries.length || !edit.rewrites.length) return false;
   const entries = edit.entries.map((id) => byId.get(id));
+  if (entries.some((e) => e?.kind === 'image-placement')) {
+    const expected = [...byId.values()].filter((e) => e.kind === 'image-placement' && e.title === edit.title);
+    return expected.length === entries.length && expected.every((entry, i) => entry === entries[i] &&
+      entry.kind === 'image-placement' && entry.approved && !entry.errors.length && entry.revid === edit.revid);
+  }
   const owners = new Set<string>();
   for (const rewrite of edit.rewrites) {
     const owner = entries.find((entry) => {
       if (!entry || !('title' in entry) || entry.title !== rewrite.from || !entry.approved || entry.errors.length) return false;
       switch (entry.kind) {
-        case 'image-placement':
-          return edit.entries.length === 1 && edit.rewrites.length === 1 && entry.title === edit.title &&
-            entry.revid === edit.revid && rewrite.kind === 'gallery' && rewrite.before === entry.anchor &&
-            rewrite.after === entry.anchor + entry.line + '\n';
         case 'page-nominate':
         case 'file-nominate':
           return rewrite.kind === 'nominate' && entry.title === edit.title;
@@ -187,11 +189,14 @@ export function createPageExecutor(session: BotSession, options: Options = {}) {
         continue;
       }
       if (action === 'edit') {
-        const entry = byId.get(edit.entries[0]!);
-        if (entry?.kind === 'image-placement') {
-          if (placeGalleryImage(page.content, entry) !== edit.text) throw new Error('Unexpected changes outside the image placement.');
-          const [image] = await query(getFileInfo(client, [entry.file]));
-          if (!image?.exists || image.title !== entry.file || image.sha1 !== entry.sha1) {
+        const placements = edit.entries.map((id) => byId.get(id)).filter((e) => e?.kind === 'image-placement');
+        if (placements.length) {
+          const planned = placeImages(page.content, edit.title, placements);
+          if (planned.text !== edit.text || !isDeepStrictEqual(planned.rewrites, edit.rewrites)) {
+            throw new Error('Unexpected changes outside the image placement.');
+          }
+          const images = await query(getFileInfo(client, placements.map((e) => e.file)));
+          if (placements.some((entry, i) => !images[i]?.exists || images[i]?.title !== entry.file || images[i]?.sha1 !== entry.sha1)) {
             await log(edit, before, 'skipped', { reason: 'missing or changed image' });
             continue;
           }
@@ -203,7 +208,7 @@ export function createPageExecutor(session: BotSession, options: Options = {}) {
       }
       const original = digest(page.content);
       const kinds = new Set(edit.entries.map((id) => byId.get(id)?.kind));
-      const task = kinds.has('image-placement') ? 'Add image to gallery'
+      const task = kinds.has('image-placement') ? 'Place images'
         : kinds.has('page-unlink') ? 'Remove gallery links'
         : kinds.has('page-nominate') || kinds.has('file-nominate') ? 'Nominate for deletion'
         : 'Update image categories';

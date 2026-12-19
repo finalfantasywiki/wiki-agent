@@ -135,8 +135,8 @@ export function renderManifest(manifest: Manifest, options: RenderOptions = {}):
   }
 
   if (placements.length) {
-    out.push('## Image placements', '', '| ID | Approved | Destination | Revision | Gallery line | Issues |', '|---|---|---|---|---|---|');
-    for (const entry of placements) out.push(row([entry.id, mark(entry), entry.title, String(entry.revid), escapeHtml(entry.line), codes(entry)]));
+    out.push('## Image placements', '', '| ID | Approved | Destination | Revision | Layout and image | Issues |', '|---|---|---|---|---|---|');
+    for (const entry of placements) out.push(row([entry.id, mark(entry), entry.title, String(entry.revid), (entry.layout ?? 'gallery') + ' · ' + escapeHtml(entry.line), codes(entry)]));
     out.push('');
   }
 

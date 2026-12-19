@@ -4,7 +4,7 @@ An LLM-driven maintenance bot for MediaWiki wikis. You describe a job to Claude,
 
 wiki-agent runs as an MCP server, so it works from Claude Code or Claude Desktop. It works with any MediaWiki wiki through a per-wiki **profile**. The first profile is the [Final Fantasy Wiki](https://finalfantasy.fandom.com).
 
-> **Phase 1 is underway.** BotPassword authentication and an offline-tested executor for approved existing-page edits are available as library modules. The library can plan one image insertion per existing gallery page for separate approval. The MCP server remains anonymous and read-only.
+> **Phase 1 is underway.** BotPassword authentication and a single-page and batch executor for approved existing-page edits are available as library modules. Approve images individually. The executor groups thumbnails, galleries, and comparisons into one verified edit per article. The MCP server remains anonymous and read-only.
 
 ## What it will do
 
@@ -65,7 +65,7 @@ There's no build step: Node runs the TypeScript sources directly. If you use VS 
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Read-only: vocabulary, name validation, usage finding, manifests, MCP server, dry runs (one category's renames, one gallery's cleanup) | Implemented |
-| 1 | BotPassword authentication, manifest execution and undo | In progress (existing-page edits tested offline) |
+| 1 | BotPassword authentication, manifest execution and undo | In progress (existing-page edits verified live, undo tested offline) |
 | 2 | Batch renames by convention across larger categories | Planned |
 | 3 | Template reformatting | Planned |
 | 4 | Lua module review and refactoring | Planned |

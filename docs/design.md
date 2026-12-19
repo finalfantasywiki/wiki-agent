@@ -4,13 +4,15 @@ An LLM-driven maintenance bot for MediaWiki wikis. The LLM (Claude, via Claude C
 
 The tool is generic. Everything specific to one wiki lives in a **wiki profile**. The first profile is the Final Fantasy Wiki.
 
-Phase 1 has started with BotPassword authentication in `src/shared/wiki/auth.ts`. The MCP server still plans anonymously. `src/shared/wiki/execute.ts` provides an offline-tested executor for existing pages. Live execution is not enabled.
+Phase 1 has started with BotPassword authentication in `src/shared/wiki/auth.ts`. The MCP server still plans anonymously. `src/shared/wiki/execute.ts` provides the authenticated library for live edits to existing pages. Tests use fake wikis.
 
 ### Current execution scope
 
 Use one executor per authenticated session. `executePage` selects one exact title and `executeBatch` processes the manifest's page edits sequentially. Both check public review, session rights, approvals, rules and base revisions. They support category tags, nominations and approved gallery link removal. A page with partial approvals is skipped in full. Page creation, moves and deletion are outside this first implementation.
 
-An `image-placement` entry (`i1`, …) owns a single existing-page edit. Supply `imagePlacements` to `buildManifest` with the original page and an exact anchor ending inside a gallery. The entry starts unapproved. Approval carries over only for the same wiki, destination, revision, file, SHA-1, anchor and line. Execution regenerates the insertion and checks the image before saving. This first version accepts one plain captioned line per page. Placement never enables incoming-link removal automatically.
+Each `image-placement` entry (`i1`, …) starts unapproved. Supply `imagePlacements` to `buildManifest` with the original revision and an exact, unique anchor ending in a newline. The default `gallery` layout appends lines after the anchor inside an existing gallery. Other layouts insert before the anchor. Use `left` or `right` for a thumbnail, `block` for a gallery, `section` for a new Gallery section and `multiple` for a vertical comparison using the wiki's multiple image template.
+
+Approval carries over only for the same wiki, destination, revision, file, SHA-1, anchor, layout and line. The executor regenerates the complete page edit, verifies each image and skips the page if any approval or file is missing or stale. Images at one anchor use manifest order. Placement never enables incoming-link removal automatically.
 
 The executor records attempts and verified revisions in `logs/<id>.jsonl`. After the first attempt, changing the manifest requires a new plan. An uncertain write stops the run until the log can be reconciled. `undo` walks verified edits in reverse, skips newer revisions and checks the restored text against the original content hash. Rate limiting and concurrency protection apply within one executor instance.
 
