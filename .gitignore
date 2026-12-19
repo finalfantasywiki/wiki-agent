@@ -3,3 +3,4 @@ out/
 manifests/
 answers/
 profiles/*/credentials.json
+logs/

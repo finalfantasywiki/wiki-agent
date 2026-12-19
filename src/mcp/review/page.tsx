@@ -87,6 +87,7 @@ function ReviewPage() {
         fileDeletions: update(before.fileDeletions),
         fileNominations: update(before.fileNominations),
         pageCreations: update(before.pageCreations),
+        imagePlacements: update(before.imagePlacements),
         pageNominations: update(before.pageNominations),
         pageUnlinks: update(before.pageUnlinks),
         pageDeletions: update(before.pageDeletions),
@@ -161,6 +162,7 @@ function ReviewPage() {
         </>
       )}
       {([
+        ['Image placements', view.imagePlacements],
         ['Pages to nominate for deletion', view.pageNominations],
         ['Incoming links to remove', view.pageUnlinks],
       ] as const).map(([title, items]) => items.length > 0 && (
