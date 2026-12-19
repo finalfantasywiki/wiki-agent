@@ -20,9 +20,9 @@ export function registerPlanningTools(server: McpServer, context: ToolContext): 
   const { profile, client, wiki, rules, siteInfo, manifestsDir, answersDir } = context;
 
   /** Plans galleries with the saved answers (keeping `previous`'s approvals, when it's planned again), saves it, and says where. */
-  async function planGalleries(galleries: readonly string[], previous?: Manifest) {
+  async function planGalleries(galleries: readonly string[], placementsReady = false, previous?: Manifest) {
     await siteInfo();
-    const planned = await planGalleryCleanup(client, profile, galleries, { answers: await loadAnswers(profile.name, answersDir) });
+    const planned = await planGalleryCleanup(client, profile, galleries, { placementsReady, answers: await loadAnswers(profile.name, answersDir) });
     const manifest = previous === undefined ? planned : carryApprovals(previous, planned);
     const nominations = manifest.entries.filter((entry) => entry.kind === 'file-nominate').length;
     const look = nominations === 0 ? '' : `\n\n${nominations} file(s) to nominate for deletion: show them to the user with get_file_info (thumbnails: true) before any are approved.`;
@@ -82,16 +82,19 @@ export function registerPlanningTools(server: McpServer, context: ToolContext): 
     {
       title: 'Plan gallery cleanup',
       description: [
-        `Plans deleting a batch of /Gallery pages on ${wiki} (e.g. one game's character galleries) and saves it as a manifest for the user to review. Nothing is changed on the wiki.`,
+        `Plans cleanup of a batch of /Gallery pages on ${wiki} (e.g. one game's character galleries) and saves it as a manifest for the user to review. Nothing is changed on the wiki.`,
         "Each gallery is handled whole: images shown only on /Gallery pages are nominated for deletion (never deleted), every image is tagged with the subject's image category,",
-        'and the gallery, its talk page and redirects are deleted, with links to them removed. Nominations and page deletions start unapproved.',
+        'and galleries, talk pages and redirects are nominated for administrator review. All nominations start unapproved. Link removal is a separate approval after categories exist and placements are confirmed.',
         'Returns the manifest summary and where its files are.',
       ].join(' '),
-      inputSchema: z.object({ galleries: titles.describe('/Gallery pages, e.g. "Tifa Lockhart/Gallery"') }),
+      inputSchema: z.object({
+        galleries: titles.describe('/Gallery pages, e.g. "Tifa Lockhart/Gallery"'),
+        placementsReady: z.boolean().optional().describe('Only set after the operator confirms all image placements are ready for this batch.'),
+      }),
       annotations: LOCAL_WRITE,
       _meta: OPENS_REVIEW_PAGE,
     },
-    async ({ galleries }) => planGalleries(galleries),
+    async ({ galleries, placementsReady }) => planGalleries(galleries, placementsReady),
   );
 
   server.registerTool(
@@ -147,7 +150,7 @@ export function registerPlanningTools(server: McpServer, context: ToolContext): 
       if (previous.wiki !== profile.name) throw new Error(`${id} was planned for ${previous.wiki}, not ${profile.name}`);
       const request = previous.request;
       if (request === undefined) throw new Error(`${id} doesn't record what it was planned from (it's older than that), so it can't be planned again`);
-      return request.task === 'gallery-cleanup' ? planGalleries(request.galleries, previous) : planRenames(request, previous);
+      return request.task === 'gallery-cleanup' ? planGalleries(request.galleries, request.placementsReady, previous) : planRenames(request, previous);
     },
   );
 

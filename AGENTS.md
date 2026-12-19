@@ -57,6 +57,7 @@ Notes on `mwn`: its `read()` / `massQuery()` batch titles but don't follow conti
 ## Wiki safety
 
 - **Phase 0 never writes to any wiki.** No login, and no API call that edits, moves, uploads, or deletes.
+- Gallery cleanup only nominates files, galleries, talk pages and redirects for administrator review. Keep incoming links until replacement categories exist and the operator confirms placements are ready. The FF Wiki bot deliberately lacks deletion rights.
 - A profile's `rules` (edit summary naming the operator, public review of profile changes, where pages may be created, forbidden templates) are the community's conditions for running the bot. Don't weaken them, and don't plan around them.
 - Every request sends a descriptive User-Agent with a contact. Fandom returns 403 to default ones.
 - Lua runs **only on the wiki** (the export module or the Scribunto console). The tool parses Lua with `luaparse` and never executes it.

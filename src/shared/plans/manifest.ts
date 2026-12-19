@@ -8,7 +8,7 @@
 //
 // The inputs are plain shapes, so this doesn't depend on any one task:
 // PlannedName (file-renames) and CategoryRenamePlan (category-renames) fit them,
-// and gallery-cleanup plans its own new categories, deletions and tags.
+// and gallery-cleanup plans its own new categories, nominations and tags.
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -80,6 +80,8 @@ const FileNominateEntry = z.object({
   id: z.string(),
   title: z.string(),
   reason: z.string(),
+  /** The /Gallery pages that showed it, for gallery cleanup. Older manifests don't have them. */
+  galleries: z.array(z.string()).optional(),
   ...Preview,
   approved: z.boolean(),
   errors: Issues,
@@ -111,6 +113,10 @@ const PageDeleteEntry = z.object({
   warnings: Issues,
 });
 
+/** A template edit and incoming-link cleanup have separate approvals. */
+const PageNominateEntry = PageDeleteEntry.omit({ usedBy: true }).extend({ kind: z.literal('page-nominate') });
+const PageUnlinkEntry = PageDeleteEntry.extend({ kind: z.literal('page-unlink') });
+
 /** A category to add to a page, e.g. a kept image's character category. */
 const CategoryTagEntry = z.object({
   kind: z.literal('category-tag'),
@@ -137,7 +143,7 @@ const QuestionEntry = z.object({
   ...Preview,
 });
 
-const Entry = z.discriminatedUnion('kind', [FileRenameEntry, FileDeleteEntry, FileNominateEntry, CategoryRenameEntry, PageCreateEntry, PageDeleteEntry, CategoryTagEntry, QuestionEntry]);
+const Entry = z.discriminatedUnion('kind', [FileRenameEntry, FileDeleteEntry, FileNominateEntry, CategoryRenameEntry, PageCreateEntry, PageDeleteEntry, PageNominateEntry, PageUnlinkEntry, CategoryTagEntry, QuestionEntry]);
 
 const Rewrite = z.object({ kind: z.enum(['embed', 'link', 'category', 'gallery', 'template', 'nominate']), from: z.string(), before: z.string(), after: z.string() });
 
@@ -177,7 +183,7 @@ export const ManifestSchema = z.object({
   api: z.url(),
   created: z.iso.datetime(),
   /** What it was planned from, so it can be planned again (with new answers). Older manifests have none. */
-  request: z.discriminatedUnion('task', [z.object({ task: z.literal('gallery-cleanup'), galleries: z.array(z.string()) }), RenamesRequest]).optional(),
+  request: z.discriminatedUnion('task', [z.object({ task: z.literal('gallery-cleanup'), galleries: z.array(z.string()), placementsReady: z.boolean().optional() }), RenamesRequest]).optional(),
   entries: z.array(Entry),
   edits: z.array(PageEdit),
   usages: z.array(Usage),
@@ -220,6 +226,8 @@ export interface FileDeleteInput extends PreviewInput {
 export interface FileNominateInput extends PreviewInput {
   readonly title: string;
   readonly reason: string;
+  /** The /Gallery pages that showed it, when gallery cleanup nominates it. */
+  readonly galleries?: readonly string[] | undefined;
 }
 
 export interface CategoryRenameInput {
@@ -238,12 +246,17 @@ export interface PageCreateInput {
   readonly reason: string;
 }
 
-export interface PageDeleteInput {
+export interface PageNominateInput {
   readonly title: string;
   readonly reason: string;
+}
+
+export interface PageUnlinkInput extends PageNominateInput {
   /** Pages still linking to it once the manifest's edits are made. */
   readonly usedBy: readonly string[];
 }
+
+export type PageDeleteInput = PageUnlinkInput;
 
 export interface CategoryTagInput {
   readonly title: string;
@@ -267,6 +280,8 @@ export interface ManifestInput {
   readonly categories?: readonly CategoryRenameInput[];
   /** Pages that don't exist yet; created first, before the entries that need them. */
   readonly pageCreations?: readonly PageCreateInput[];
+  readonly pageNominations?: readonly PageNominateInput[];
+  readonly pageUnlinks?: readonly PageUnlinkInput[];
   readonly pageDeletions?: readonly PageDeleteInput[];
   /** Each needs a page edit in `references` whose rewrites are `from` its title. */
   readonly categoryTags?: readonly CategoryTagInput[];
@@ -362,7 +377,17 @@ export function buildManifest(input: ManifestInput, options: { id?: string; now?
   }
   for (const nomination of input.nominations ?? []) {
     // Like a deletion, it's for the user to approve, file by file.
-    entries.push({ kind: 'file-nominate', id: next('x'), title: nomination.title, reason: nomination.reason, ...preview(nomination), approved: false, errors: [], warnings: [] });
+    entries.push({
+      kind: 'file-nominate',
+      id: next('x'),
+      title: nomination.title,
+      reason: nomination.reason,
+      ...(nomination.galleries === undefined ? {} : { galleries: [...nomination.galleries] }),
+      ...preview(nomination),
+      approved: false,
+      errors: [],
+      warnings: [],
+    });
   }
   for (const category of input.categories ?? []) {
     const errors = [...category.errors, ...blockedIssue(category.from)];
@@ -385,6 +410,13 @@ export function buildManifest(input: ManifestInput, options: { id?: string; now?
     // Creating a page from a planned text loses nothing, like a tag.
     entries.push({ kind: 'page-create', id: next('n'), title: page.title, text: page.text, reason: page.reason, approved: true, errors: [], warnings: [] });
   }
+  for (const page of input.pageNominations ?? []) {
+    entries.push({ kind: 'page-nominate', id: next('p'), title: page.title, reason: page.reason, approved: false, errors: [], warnings: [] });
+  }
+  for (const page of input.pageUnlinks ?? []) {
+    const errors = page.usedBy.length === 0 ? [] : [{ code: 'in-use', message: `Unresolved links to ${page.title} from ${page.usedBy.join(', ')}` }];
+    entries.push({ kind: 'page-unlink', id: next('u'), title: page.title, reason: page.reason, usedBy: [...page.usedBy], approved: false, errors, warnings: [] });
+  }
   for (const page of input.pageDeletions ?? []) {
     const errors = [
       ...(page.usedBy.length === 0 ? [] : [{ code: 'in-use', message: `${page.title} is still linked from ${page.usedBy.length} page(s)` }]),
@@ -404,9 +436,9 @@ export function buildManifest(input: ManifestInput, options: { id?: string; now?
   const add = (title: string, id: string) => entriesFor.set(title, [...(entriesFor.get(title) ?? []), id]);
   for (const entry of entries) {
     if (entry.kind === 'file-rename' || entry.kind === 'category-rename') add(entry.from, entry.id);
-    if (entry.kind === 'page-delete' || entry.kind === 'category-tag') add(entry.title, entry.id);
+    if (entry.kind === 'page-delete' || entry.kind === 'page-unlink' || entry.kind === 'category-tag') add(entry.title, entry.id);
     if (entry.kind === 'file-delete' && entry.replacedBy !== undefined) add(entry.title, entry.id);
-    if (entry.kind === 'file-nominate') add(`nominate\n${entry.title}`, entry.id);
+    if (entry.kind === 'file-nominate' || entry.kind === 'page-nominate') add(`nominate\n${entry.title}`, entry.id);
   }
   // An old category page is replaced by its new page (whose text is already
   // rewritten) and then removed, so editing it would be wasted.

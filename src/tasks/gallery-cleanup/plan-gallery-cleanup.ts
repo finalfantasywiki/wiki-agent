@@ -1,4 +1,4 @@
-// Plans deleting a batch of /Gallery pages (e.g. one game's character
+// Plans cleanup of a batch of /Gallery pages (e.g. one game's character
 // galleries) into one manifest. For each gallery:
 // - images shown only on /Gallery pages are nominated for deletion (the
 //   profile's nominateText added to their page; never approved by default),
@@ -14,15 +14,13 @@
 //   belong on (the profile's fileHomes) if there is one;
 // - images with a page they belong on (a guide book scan) are tagged and
 //   kept even if nothing links to them, with a question to add them there;
-// - the gallery, its talk page and redirects to it are deleted, and links to
-//   them removed: the subject's |gallery=true, {{main|/Gallery}} (with a
-//   heading it leaves empty), [[…/Gallery]] links. A page whose link can't be
-//   removed blocks the deletion it links to.
+// - galleries, talk pages and redirects are nominated, preserving content.
+//   Incoming links get separate edits only once placements are confirmed
+//   and the replacement categories already exist on the wiki.
 // An image asked about can be answered (answers.ts): "keep" tags it without
 // asking again, "nominate" nominates it after all, and free text is asked again
 // with the answer, for the LLM.
-// Pages deleted in the same batch don't count as links or usages. The wiki's
-// settings (category names, parameters, templates) come from the profile's
+// The wiki's settings (category names, parameters, templates) come from the profile's
 // `galleries`.
 //
 // The client must have loaded the wiki's namespaces first:
@@ -30,13 +28,13 @@
 
 import { createPatch } from 'diff';
 import { CHOICES, type Answer } from '../../shared/plans/answers.ts';
-import { buildManifest, type CategoryTagInput, type FileNominateInput, type Manifest, type PageCreateInput, type PageDeleteInput, type QuestionInput } from '../../shared/plans/manifest.ts';
+import { buildManifest, type CategoryTagInput, type FileNominateInput, type Manifest, type PageCreateInput, type PageNominateInput, type QuestionInput } from '../../shared/plans/manifest.ts';
 import type { PageEdit, PageLeftover, Usage } from '../../shared/plans/reference-edits.ts';
 import { applyRules } from '../../shared/plans/rules.ts';
 import type { GallerySettings, Profile } from '../../shared/profile/profile.ts';
 import type { WikiClient } from '../../shared/wiki/client.ts';
 import { findUsages, getPages, namespaceName, pagesExist, type PageRef } from '../../shared/wiki/read.ts';
-import type { Rewrite } from '../../shared/wikitext/references.ts';
+import { mask, type Rewrite } from '../../shared/wikitext/references.ts';
 import { removeLinks } from '../../shared/wikitext/unlink.ts';
 import { classifyGalleryImages, type ClassifiedImage } from './classify.ts';
 import { addCategory } from './gallery-edits.ts';
@@ -50,7 +48,8 @@ export class GalleryCleanupError extends Error {
 }
 
 export interface GalleryCleanupOptions {
-  /** Saved answers to earlier plans' questions (answers.ts), by the title they're about. */
+  /** Explicit operator confirmation for this batch, never inferred from saved keep decisions. */
+  readonly placementsReady?: boolean;
   readonly answers?: ReadonlyMap<string, Answer>;
 }
 
@@ -63,7 +62,9 @@ export async function planGalleryCleanup(client: WikiClient, profile: Profile, g
   const homeOf = (file: string) => Object.entries(settings.fileHomes).find(([words]) => file.toLowerCase().includes(words.toLowerCase()))?.[1];
   const questions: QuestionInput[] = [];
   const pageCreations: PageCreateInput[] = [];
-  const pageDeletions: Array<Omit<PageDeleteInput, 'usedBy'>> = [];
+  const pageNominations: PageNominateInput[] = [];
+  const redirects = new Set<string>();
+  const galleryUsages = new Map<string, Awaited<ReturnType<typeof findUsages>>>();
   const nominations: Array<FileNominateInput & { answered: boolean; linkedFrom: readonly PageRef[]; galleries: readonly string[] }> = [];
   const tags: Array<CategoryTagInput & { subject: string }> = [];
 
@@ -97,10 +98,14 @@ export async function planGalleryCleanup(client: WikiClient, profile: Profile, g
     }
 
     const usages = await findUsages(client, title);
-    for (const redirect of usages.redirects) pageDeletions.push({ title: redirect.title, reason: `redirect to ${title}` });
-    pageDeletions.push({ title, reason: `gallery replaced by ${category}` });
+    galleryUsages.set(title, usages);
+    for (const redirect of usages.redirects) {
+      redirects.add(redirect.title);
+      pageNominations.push({ title: redirect.title, reason: `Redirect to ${title}.` });
+    }
+    pageNominations.push({ title, reason: `Gallery replaced by [[:${category}]].` });
     const talk = talkPages[index];
-    if (talk?.exists === true) pageDeletions.push({ title: talk.title, reason: `talk page of ${title}` });
+    if (talk?.exists === true) pageNominations.push({ title: talk.title, reason: `Talk page of ${title}.` });
   }
 
   function planImage(image: ClassifiedImage, gallery: string, subject: string, category: string): void {
@@ -124,6 +129,8 @@ export async function planGalleryCleanup(client: WikiClient, profile: Profile, g
     };
     switch (image.verdict) {
       case 'nominate': {
+        // A reviewer can keep a gallery-only image even when it has no suggested home.
+        if (answers.get(image.title)?.choice === 'keep') return tag();
         const home = homeOf(image.title);
         if (home === undefined) return nominate(false);
         return ask(`Only shown on ${image.galleries.join(', ')}, but it belongs on ${home}, so it's kept and tagged. Add it to ${home}.`);
@@ -143,23 +150,23 @@ export async function planGalleryCleanup(client: WikiClient, profile: Profile, g
     }
   }
 
-  // Everything this batch deletes, so it doesn't count as a usage of anything else.
-  const deleted = new Set(pageDeletions.map((page) => page.title));
-  const remaining = (refs: readonly PageRef[]) => [...new Set(refs.map((ref) => ref.title).filter((title) => !deleted.has(title)))];
+  const targets = firstOfEach(pageNominations, (page) => page.title);
+  const retiring = new Set(targets.map((page) => page.title));
 
-  // Links to each page this batch deletes, from pages that stay.
+  // A planned category is not yet available to readers. Keep links intact
+  // until the operator confirms placement and all replacements exist.
+  const ready = options.placementsReady === true && pageCreations.length === 0 && questions.length === 0;
+  const unlinked = ready ? [...retiring] : [];
   const links: Array<{ from: string; page: string; kind: 'linked' | 'transcluded' }> = [];
-  for (const page of firstOfEach(pageDeletions, (deletion) => deletion.title)) {
-    const usages = await findUsages(client, page.title);
-    for (const ref of [...usages.links, ...usages.redirects]) if (!deleted.has(ref.title)) links.push({ from: page.title, page: ref.title, kind: 'linked' });
-    for (const ref of usages.transclusions) if (!deleted.has(ref.title)) links.push({ from: page.title, page: ref.title, kind: 'transcluded' });
+  for (const from of unlinked) {
+    const usages = galleryUsages.get(from) ?? await findUsages(client, from);
+    for (const ref of [...usages.links, ...usages.redirects]) if (!retiring.has(ref.title)) links.push({ from, page: ref.title, kind: 'linked' });
+    for (const ref of usages.transclusions) if (!retiring.has(ref.title)) links.push({ from, page: ref.title, kind: 'transcluded' });
   }
 
-  // Only links to deleted pages are removed. A file a staying page links to is kept, never unlinked.
-  const unlinked = [...new Set(pageDeletions.map((page) => page.title))];
   const nominated = firstOfEach(nominations, (file) => file.title);
-  const templates = new Map(nominated.map((file) => [file.title, settings.nominateText.replaceAll('{reason}', file.reason)]));
-  const { edits, leftovers } = await planEdits(client, settings, unlinked, links, tags, templates, titles.filter(isGalleryPage));
+  const templates = new Map([...nominated, ...targets].map((item) => [item.title, settings.nominateText.replaceAll('{reason}', () => item.reason)]));
+  const { edits, leftovers } = await planEdits(client, settings, unlinked, links, tags, templates, titles.filter(isGalleryPage), redirects);
   const tagged = new Set(edits.filter((edit) => edit.rewrites.some((rewrite) => rewrite.kind === 'category')).map((edit) => edit.title));
   const nominatedNow = new Set(edits.filter((edit) => edit.rewrites.some((rewrite) => rewrite.kind === 'nominate')).map((edit) => edit.title));
   const fixed = new Set(edits.flatMap((edit) => edit.rewrites.map((rewrite) => `${edit.title}\n${rewrite.from}`)));
@@ -173,25 +180,26 @@ export async function planGalleryCleanup(client: WikiClient, profile: Profile, g
   const manifest = buildManifest({
     wiki: profile.name,
     api: profile.api,
-    request: { task: 'gallery-cleanup', galleries: titles },
+    request: { task: 'gallery-cleanup', galleries: titles, ...(ready ? { placementsReady: true } : {}) },
     // A file whose page has the template already isn't nominated again.
     nominations: nominated.filter((file) => nominatedNow.has(file.title)).map((file) => {
-      const outside = file.galleries.filter((gallery) => !deleted.has(gallery));
-      const linking = remaining(file.linkedFrom);
+      const outside = file.galleries.filter((gallery) => !retiring.has(gallery));
+      const linking = [...new Set(file.linkedFrom.map((ref) => ref.title))];
       const notes = [
         ...(file.answered ? ['you chose to nominate it'] : []),
         ...(linking.length > 0 ? [`still linked from ${linking.join(', ')}`] : []),
         ...(outside.length > 0 ? [`${outside.join(', ')} isn't in this batch and would show a red link if the file is deleted first`] : []),
       ];
-      return { title: file.title, reason: [file.reason, ...notes].join('; '), pageUrl: file.pageUrl, thumbUrl: file.thumbUrl };
+      return { title: file.title, reason: [file.reason, ...notes].join('; '), galleries: file.galleries, pageUrl: file.pageUrl, thumbUrl: file.thumbUrl };
     }),
     pageCreations,
-    pageDeletions: firstOfEach(pageDeletions, (page) => page.title).map((page) => ({ title: page.title, reason: page.reason, usedBy: stillLinking(page.title) })),
+    pageNominations: targets.filter((page) => nominatedNow.has(page.title)),
+    pageUnlinks: unlinked.filter((title) => usages.some((usage) => usage.from === title))
+      .map((title) => ({ title, reason: 'Remove incoming gallery links', usedBy: stillLinking(title) })),
     categoryTags: firstOfEach(tags, (tag) => `${tag.title}\n${tag.category}`)
       .filter((tag) => tagged.has(tag.title))
       .map(({ title, category }) => ({ title, category })),
     questions,
-    // Pages still linking are on each deletion's usedBy, which blocks it already.
     references: { edits, usages, leftovers, blocked: [] },
   });
   return applyRules(manifest, profile.rules, (title) => namespaceName(client, title));
@@ -206,8 +214,8 @@ function nominationReason(galleries: readonly string[]): string {
 }
 
 /**
- * One edit per page: links to `unlinked` (the deleted pages) removed, a
- * nomination template added (`templates`, by file), then categories added.
+ * One edit per page: links to `unlinked` removed when ready, a
+ * nomination template added (`templates`, by title), then categories added.
  * The subject's own page also loses its gallery link parameters.
  */
 async function planEdits(
@@ -218,14 +226,17 @@ async function planEdits(
   tags: readonly CategoryTagInput[],
   templates: ReadonlyMap<string, string>,
   galleries: readonly string[],
+  redirects: ReadonlySet<string>,
 ): Promise<{ edits: PageEdit[]; leftovers: PageLeftover[] }> {
   const categories = new Map<string, string[]>();
   for (const tag of tags) categories.set(tag.title, [...new Set([...(categories.get(tag.title) ?? []), tag.category])]);
   const linking = new Set(links.map((link) => link.page));
   const titles = [...new Set([...linking, ...templates.keys(), ...categories.keys()])];
-  // What every nomination starts with, to tell a page that has one already: "{{delete|reason=".
   const opening = settings.nominateText.split('{reason}')[0]!.toLowerCase();
 
+  // Match the template name even if its arguments, spacing or case differ.
+  const name = /^\{\{\s*([^|{}]+)/.exec(opening)?.[1]?.trim();
+  const existing = name ? new RegExp(`\\{\\{\\s*(?:template\\s*:\\s*)?${escapeRegExp(name)}\\s*(?:\\||\\}\\})`, 'i') : undefined;
   const edits: PageEdit[] = [];
   const leftovers: PageLeftover[] = [];
   for (const page of await getPages(client, titles)) {
@@ -244,8 +255,9 @@ async function planEdits(
       leftovers.push(...result.leftovers.map((left) => ({ ...left, page: page.title })));
     }
     const template = templates.get(page.title);
-    if (template !== undefined && !text.toLowerCase().includes(opening)) {
-      text = text === '' ? template : `${template}\n${text}`;
+    if (template !== undefined && !(existing?.test(mask(text).masked) ?? text.toLowerCase().includes(opening))) {
+      // A redirect must keep its directive first.
+      text = text === '' ? template : redirects.has(page.title) ? `${text}\n${template}` : `${template}\n${text}`;
       rewrites.push({ kind: 'nominate', from: page.title, before: '', after: template });
     }
     for (const category of categories.get(page.title) ?? []) {

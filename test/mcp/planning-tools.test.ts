@@ -190,18 +190,35 @@ describe('gallery tools', () => {
     assert.deepEqual(summary(manifest), [
       ['q1', 'question', 'File:Figure.jpg', false],
       ['x1', 'file-nominate', 'File:Only here.png', false],
-      ['p1', 'page-delete', 'Hero/Gallery', false],
+      ['p1', 'page-nominate', 'Hero/Gallery', false],
       ['t1', 'category-tag', 'File:Only here.png', true],
       ['t2', 'category-tag', 'File:Kept.png', true],
       ['t3', 'category-tag', 'File:Figure.jpg', true],
     ]);
     assert.deepEqual(manifest.request, { task: 'gallery-cleanup', galleries: ['Hero/Gallery'] });
     assert.deepEqual(manifest.edits.map((edit) => [edit.title, edit.text]), [
-      ['Hero', '{{Infobox}}\nIntro.'],
       ['File:Only here.png', '{{delete|reason=Only shown on Hero/Gallery (gallery page replaced by image categories)}}\n\n[[Category:Images of Hero]]'],
+      ['Hero/Gallery', '{{delete|reason=Gallery replaced by [[:Category:Images of Hero]].}}\n<gallery>\nOnly here.png\nKept.png\n</gallery>\n==Merchandise==\n<gallery>\nFigure.jpg\n</gallery>'],
       ['File:Kept.png', 'Kept.\n\n[[Category:Images of Hero]]'],
       ['File:Figure.jpg', 'A figure.\n\n[[Category:Images of Hero]]'],
     ]);
+  });
+
+  test('confirmed placements enable independent link removal once the image category exists', async () => {
+    const args = { galleries: ['Hero/Gallery'], placementsReady: true };
+    const first = await gallery.callTool('plan_gallery_cleanup', args);
+    assert.match(textOf(first), /Pages to nominate for deletion/);
+    assert.doesNotMatch(textOf(first), /Pages to delete/);
+    const id = idOf(first);
+    const held = await loadManifest(id, dir);
+    assert.ok(!held.edits.some((edit) => edit.title === 'Hero'), 'an open placement question defers cleanup');
+    await gallery.callTool('answer_question', { id, answers: [{ question: 'q1', choice: 'keep' }] });
+    const ready = await loadManifest(idOf(await gallery.callTool('plan_gallery_cleanup', args)), dir);
+    const edit = ready.edits.find((item) => item.title === 'Hero');
+    assert.equal(edit?.text, '{{Infobox}}\nIntro.');
+    assert.deepEqual(edit.entries, ['u1']);
+    assert.deepEqual(ready.edits.find((item) => item.title === 'Hero/Gallery')?.entries, ['p1']);
+    assert.ok(ready.entries.some((entry) => entry.kind === 'page-unlink' && !entry.approved));
   });
 
   test('answer_question saves answers; replan applies them and keeps approvals', async () => {
@@ -217,7 +234,7 @@ describe('gallery tools', () => {
     assert.notEqual(second.id, first);
     assert.deepEqual(summary(second), [
       ['x1', 'file-nominate', 'File:Only here.png', true],
-      ['p1', 'page-delete', 'Hero/Gallery', false],
+      ['p1', 'page-nominate', 'Hero/Gallery', false],
       ['t1', 'category-tag', 'File:Only here.png', true],
       ['t2', 'category-tag', 'File:Kept.png', true],
       ['t3', 'category-tag', 'File:Figure.jpg', true],

@@ -30,6 +30,8 @@ export function renderManifest(manifest: Manifest, options: RenderOptions = {}):
   const deletions = of('file-delete');
   const nominations = of('file-nominate');
   const pageCreations = of('page-create');
+  const pageNominations = of('page-nominate');
+  const pageUnlinks = of('page-unlink');
   const pageDeletions = of('page-delete');
   const tags = of('category-tag');
   const unresolved = manifest.usages.filter((usage) => usage.status === 'unresolved');
@@ -131,6 +133,22 @@ export function renderManifest(manifest: Manifest, options: RenderOptions = {}):
     }
   }
 
+  if (pageNominations.length > 0) {
+    out.push('## Pages to nominate for deletion', '', 'The nomination template preserves the existing page for administrator review.', '');
+    if (manifest.request?.task === 'gallery-cleanup' && !manifest.request.placementsReady) {
+      out.push('Incoming links stay in place until replacement categories exist and image placements are confirmed.', '');
+    }
+    out.push('| ID | Approved | Page | Reason | Issues |', '|---|---|---|---|---|');
+    for (const page of pageNominations) out.push(row([page.id, mark(page), page.title, page.reason, codes(page)]));
+    out.push('');
+  }
+
+  if (pageUnlinks.length > 0) {
+    out.push('## Incoming links to remove', '', '| ID | Approved | Target | Unresolved links | Issues |', '|---|---|---|---|---|');
+    for (const page of pageUnlinks) out.push(row([page.id, mark(page), page.title, page.usedBy.join(', '), codes(page)]));
+    out.push('');
+  }
+
   if (pageDeletions.length > 0) {
     out.push('## Pages to delete', '');
     out.push('| ID | Approved | Page | Reason | Issues |', '|---|---|---|---|---|');
@@ -190,11 +208,13 @@ function summary(manifest: Manifest): string[] {
     'file-delete': 'Deletions',
     'file-nominate': 'Nominated for deletion',
     'page-create': 'Pages to create',
+    'page-nominate': 'Pages to nominate for deletion',
+    'page-unlink': 'Incoming links to remove',
     'page-delete': 'Pages to delete',
     'category-tag': 'Category tags',
   };
   const lines = ['| | Entries | Approved | With errors |', '|---|---|---|---|'];
-  for (const kind of ['question', 'category-rename', 'file-rename', 'file-delete', 'file-nominate', 'page-create', 'page-delete', 'category-tag'] as const) {
+  for (const kind of ['question', 'category-rename', 'file-rename', 'file-delete', 'file-nominate', 'page-create', 'page-nominate', 'page-unlink', 'page-delete', 'category-tag'] as const) {
     const count = counts.get(kind);
     if (count === undefined) continue;
     lines.push(kind === 'question' ? row([label[kind], String(count.total), '', '']) : row([label[kind], String(count.total), String(count.approved), String(count.withErrors)]));
