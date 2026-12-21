@@ -352,3 +352,17 @@ Every step ships as a library plus a small CLI script that you can run and test 
 ## Open questions
 
 - Adding `files` settings to `Module:Codename/data`: agreed values are in [codename-files.md](codename-files.md). They'll be edited in as part of the `Module:Codename` cleanup, one edit per data page.
+
+## Duplicate infobox parameters
+
+The library task in `src/tasks/infobox-cleanup/plan.ts` takes source and destination pages, the two template names, a link parameter and a list of same-named parameters. Use `planCleanup(client, profile.name, targets)` during anonymous planning. Each article gets one unapproved entry. Review the diff and use the existing approval, manifest storage and authenticated page executor. No new login or write path is needed.
+
+Both revisions are pinned. The executor checks the linked destination again and reconstructs each removal before saving. It preserves the link, skips changed destinations and rejects ambiguous templates, page-relative links, markup requiring contextual review and differences beyond list bullet spacing and outer whitespace. Undo uses the normal revision log.
+
+## Game-specific infobox migrations
+
+Use `planMigration` in `src/tasks/infobox-cleanup/migrate.ts` to produce an unapproved manifest from exact article revisions and typed migration specifications. The MCP server remains read-only. This is a library task, with the same approval, execution, logging and undo path as duplicate cleanup.
+
+- For one release, use `article` with the game code, prefix, template and destination revisions. A local section is required when no field link applies. A sentence can be appended to one unique prose anchor. Use `section` and `documentation` to generate code for the operator to publish manually.
+- For a series, use `retireRows` with the explicit prefixes, all numbered field destinations and optional Gameplay insertions. Offsets are JavaScript string positions relative to the end of the original infobox. The planner preserves existing numbered links and only removes the named releases' items, enemies and quests. Review every diff for details that must stay in prose or lists. Link existence alone does not establish coverage.
+- Execute approved article edits first. Rescan transclusions and check rendered links before handing off the `retirePanel` and `retirePanelDoc` drafts. Stop if a populated row remains. Give the operator complete wikitext and a diff for each page to publish from their public account. The bot skips the Template namespace, including documentation, on edit and undo even if the manifest is approved. To undo a completed migration, the operator restores the template before the bot restores the article parameters.

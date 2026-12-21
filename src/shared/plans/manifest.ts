@@ -14,6 +14,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { createPatch } from 'diff';
+import { Migration } from '../../tasks/infobox-cleanup/migrate.ts';
 import { placeImages, layouts, type ImagePlacement } from '../wikitext/image-placement.ts';
 import { z } from 'zod';
 import { ChoiceSchema, type Choice } from './answers.ts';
@@ -159,7 +160,27 @@ const QuestionEntry = z.object({
   ...Preview,
 });
 
-const Entry = z.discriminatedUnion('kind', [FileRenameEntry, FileDeleteEntry, FileNominateEntry, CategoryRenameEntry, PageCreateEntry, PageDeleteEntry, PageNominateEntry, ImagePlacementEntry, PageUnlinkEntry, CategoryTagEntry, QuestionEntry]);
+const InfoboxCleanupEntry = z.object({
+  kind: z.literal('infobox-cleanup'),
+  id: z.string(),
+  title: z.string().min(1),
+  revid: z.number().int().positive(),
+  template: z.string().min(1),
+  destination: z.string().min(1),
+  destinationRevision: z.number().int().positive(),
+  destinationTemplate: z.string().min(1),
+  linkParameter: z.string().min(1),
+  parameters: z.array(z.string().min(1)).min(1),
+  approved: z.boolean(),
+  errors: Issues,
+  warnings: Issues,
+});
+
+const InfoboxMigrationEntry = InfoboxCleanupEntry.pick({
+  id: true, title: true, revid: true, approved: true, errors: true, warnings: true,
+}).extend({ kind: z.literal('infobox-migration'), migration: Migration });
+
+const Entry = z.discriminatedUnion('kind', [InfoboxMigrationEntry, InfoboxCleanupEntry, FileRenameEntry, FileDeleteEntry, FileNominateEntry, CategoryRenameEntry, PageCreateEntry, PageDeleteEntry, PageNominateEntry, ImagePlacementEntry, PageUnlinkEntry, CategoryTagEntry, QuestionEntry]);
 
 const Rewrite = z.object({ kind: z.enum(['embed', 'link', 'category', 'gallery', 'template', 'nominate']), from: z.string(), before: z.string(), after: z.string() });
 
@@ -548,7 +569,7 @@ export function setApproval(manifest: Manifest, ids: readonly string[], approved
   const chosen = new Set(ids);
   return {
     ...manifest,
-    entries: manifest.entries.map((entry) => (entry.kind !== 'question' && chosen.has(entry.id) ? { ...entry, approved } : entry)),
+    entries: manifest.entries.map((entry) => (entry.kind !== 'question' && chosen.has(entry.id) ? { ...structuredClone(entry), approved } : entry)),
   };
 }
 
@@ -577,6 +598,11 @@ export function carryApprovals(previous: Manifest, next: Manifest): Manifest {
  * different name does.
  */
 function changeKey(entry: Exclude<ManifestEntry, { kind: 'question' }>): string {
+  if (entry.kind === 'infobox-migration') return JSON.stringify([entry.kind, entry.title, entry.revid, entry.migration]);
+  if (entry.kind === 'infobox-cleanup') {
+    return JSON.stringify([entry.kind, entry.title, entry.revid, entry.template, entry.destination,
+      entry.destinationRevision, entry.destinationTemplate, entry.linkParameter, entry.parameters]);
+  }
   if (entry.kind === 'image-placement') {
     return JSON.stringify([entry.kind, entry.title, entry.revid, entry.file, entry.sha1, entry.anchor, entry.line, entry.layout ?? 'gallery']);
   }

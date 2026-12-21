@@ -31,6 +31,7 @@ export interface ReviewView {
   readonly fileDeletions: ReadonlyArray<ReviewFile>;
   readonly fileNominations: ReadonlyArray<ReviewFile>;
   readonly pageCreations: ReadonlyArray<ReviewItem & { readonly text: string }>;
+  readonly infoboxCleanups: readonly ReviewItem[];
   readonly imagePlacements: readonly ReviewItem[];
   readonly pageNominations: readonly ReviewItem[];
   readonly pageUnlinks: readonly ReviewItem[];
@@ -89,6 +90,8 @@ const LABELS: Record<ManifestEntry['kind'], string> = {
   'file-delete': 'File deletions',
   'file-nominate': 'Files to nominate for deletion',
   'page-create': 'Pages to create',
+  'infobox-migration': 'Infobox migration',
+  'infobox-cleanup': 'Infobox cleanup',
   'image-placement': 'Image placements',
   'page-nominate': 'Pages to nominate for deletion',
   'page-unlink': 'Incoming links to remove',
@@ -98,10 +101,13 @@ const LABELS: Record<ManifestEntry['kind'], string> = {
 
 export function reviewView(manifest: Manifest): ReviewView {
   const of = <K extends ManifestEntry['kind']>(kind: K) => manifest.entries.filter((entry): entry is Entry<K> => entry.kind === kind);
-  const item = (entry: Entry<'file-delete' | 'file-nominate' | 'page-create' | 'image-placement' | 'page-nominate' | 'page-unlink' | 'page-delete'>): ReviewItem => ({
+  const item = (entry: Entry<'file-delete' | 'file-nominate' | 'page-create' | 'infobox-migration' | 'infobox-cleanup' | 'image-placement' | 'page-nominate' | 'page-unlink' | 'page-delete'>): ReviewItem => ({
     id: entry.id,
     title: entry.title,
-    reason: entry.kind === 'image-placement'
+    reason: entry.kind === 'infobox-migration' ? 'Migrate ' + entry.migration.game + ' ' + entry.migration.operation.kind
+      : entry.kind === 'infobox-cleanup'
+      ? 'Remove ' + entry.parameters.join(', ') + ' duplicated on ' + entry.destination
+      : entry.kind === 'image-placement'
       ? `Insert “${entry.line}” ${entry.layout && entry.layout !== 'gallery' ? '(' + entry.layout + ') before' : 'after'} “${entry.anchor.trimEnd().split('\n').at(-1)?.slice(0, 90)}” (revision ${entry.revid})`
       : entry.reason,
     approved: entry.approved,
@@ -152,6 +158,7 @@ export function reviewView(manifest: Manifest): ReviewView {
     fileDeletions: of('file-delete').map((file) => ({ ...item(file), ...optional({ pageUrl: file.pageUrl, thumbUrl: file.thumbUrl }) })),
     fileNominations: of('file-nominate').map((file) => ({ ...item(file), ...optional({ pageUrl: file.pageUrl, thumbUrl: file.thumbUrl }) })),
     pageCreations: of('page-create').map((page) => ({ ...item(page), text: page.text })),
+    infoboxCleanups: [...of('infobox-cleanup'), ...of('infobox-migration')].map(item),
     imagePlacements: of('image-placement').map(item),
     pageNominations: of('page-nominate').map(item),
     pageUnlinks: of('page-unlink').map(item),
