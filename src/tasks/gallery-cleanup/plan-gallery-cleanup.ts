@@ -37,7 +37,7 @@ import { findUsages, getPages, namespaceName, pagesExist, type PageRef } from '.
 import { mask, type Rewrite } from '../../shared/wikitext/references.ts';
 import { removeLinks } from '../../shared/wikitext/unlink.ts';
 import { classifyGalleryImages, type ClassifiedImage } from './classify.ts';
-import { addCategory } from './gallery-edits.ts';
+import { addCategory, removeCategoryGallerySection } from './gallery-edits.ts';
 import { gallerySubject, isGalleryPage, parseGalleryPage } from './gallery-page.ts';
 
 export class GalleryCleanupError extends Error {
@@ -195,7 +195,8 @@ export async function planGalleryCleanup(client: WikiClient, profile: Profile, g
     }),
     pageCreations,
     pageNominations: targets.filter((page) => nominatedNow.has(page.title)),
-    pageUnlinks: unlinked.filter((title) => usages.some((usage) => usage.from === title))
+    pageUnlinks: unlinked
+      .filter((title) => usages.some((usage) => usage.from === title) || edits.some((edit) => edit.rewrites.some((rewrite) => rewrite.from === title && rewrite.kind !== 'nominate')))
       .map((title) => ({ title, reason: 'Remove incoming gallery links', usedBy: stillLinking(title) })),
     categoryTags: firstOfEach(tags, (tag) => `${tag.title}\n${tag.category}`)
       .filter((tag) => tagged.has(tag.title))
@@ -232,7 +233,9 @@ async function planEdits(
   const categories = new Map<string, string[]>();
   for (const tag of tags) categories.set(tag.title, [...new Set([...(categories.get(tag.title) ?? []), tag.category])]);
   const linking = new Set(links.map((link) => link.page));
-  const titles = [...new Set([...linking, ...templates.keys(), ...categories.keys()])];
+  const unlinkedSet = new Set(unlinked);
+  const subjects = galleries.filter((gallery) => unlinkedSet.has(gallery)).map(gallerySubject);
+  const titles = [...new Set([...linking, ...subjects, ...templates.keys(), ...categories.keys()])];
   const opening = settings.nominateText.split('{reason}')[0]!.toLowerCase();
 
   // Match the template name even if its arguments, spacing or case differ.
@@ -244,8 +247,8 @@ async function planEdits(
     if (!page.exists || page.content === undefined || page.revid === undefined || page.timestamp === undefined) continue;
     let text = page.content;
     const rewrites: Rewrite[] = [];
+    const own = galleries.filter((gallery) => gallerySubject(gallery) === page.title && unlinkedSet.has(gallery));
     if (linking.has(page.title)) {
-      const own = galleries.filter((gallery) => gallerySubject(gallery) === page.title);
       const result = removeLinks(client, text, unlinked, {
         page: page.title,
         parameters: own.flatMap((gallery) => settings.linkParameters.map((name) => ({ name, target: gallery }))),
@@ -254,6 +257,12 @@ async function planEdits(
       text = result.text;
       rewrites.push(...result.rewrites);
       leftovers.push(...result.leftovers.map((left) => ({ ...left, page: page.title })));
+    }
+    for (const gallery of own) {
+      const category = settings.imageCategory.replaceAll('{subject}', () => page.title);
+      const removed = removeCategoryGallerySection(client, text, category, { pointers: settings.pointerTemplates, from: gallery });
+      text = removed.text;
+      rewrites.push(...removed.rewrites);
     }
     const template = templates.get(page.title);
     if (template !== undefined && !(existing?.test(mask(text).masked) ?? text.toLowerCase().includes(opening))) {

@@ -31,6 +31,12 @@ const PAGES: Record<string, string> = {
   'Villain/Gallery': '<gallery>\nShared.png\nVillain kept.png\nVillain guide scan.png\nNominated.png\n</gallery>',
   'Nobody/Gallery': '<gallery>\nKept.png\n</gallery>',
   Hero: '{{Infobox|name=Hero|gallery=true|bio=[[:File:Hero guide scan.png|(Scan)]]}}\nIntro.\n\n==Gallery==\n{{main|/Gallery}}\n\n==Story==\nText.',
+  'CategoryLinked/Gallery': '<gallery>\nKept.png\n</gallery>',
+  CategoryLinked: 'Intro.\n\n==Gallery==\n{{main|:Category:Images of CategoryLinked|t1=Images of CategoryLinked}}\n\n==Story==\nText.',
+  'Category:Images of CategoryLinked': '{{category}}',
+  'GalleryLinked/Gallery': '<gallery>\nKept.png\n</gallery>',
+  GalleryLinked: '{{Infobox|name=GalleryLinked|gallery=true}}\nIntro.\n\n==Gallery==\n{{main|/Gallery|t1=GalleryLinked gallery}}\n\n==Story==\nText.',
+  'Category:Images of GalleryLinked': '{{category}}',
   'Fan page': '{{:Hero/Gallery}}',
   'Category:Images of Hero': '{{category}}',
   'Category:Images of Villain': '{{category}}',
@@ -61,6 +67,7 @@ const FILES: Record<string, { shown: string[]; links?: string[]; redirects?: str
 const LINKS: Record<string, { links?: string[]; redirects?: string[]; transclusions?: string[] }> = {
   'Hero/Gallery': { links: ['Hero', 'Talk:Hero/Gallery'], redirects: ['Hero/Images'] },
   'Villain/Gallery': { transclusions: ['Fan page'] },
+  'GalleryLinked/Gallery': { links: ['GalleryLinked'] },
 };
 
 const ref = (title: string) => ({ ns: 0, title });
@@ -203,6 +210,18 @@ describe('planGalleryCleanup', async () => {
     assert.deepEqual(unlink.usedBy, ['Fan page']);
     assert.equal(unlink.errors[0]?.code, 'in-use');
     assert.deepEqual(plan.entries.find((entry) => entry.kind === 'page-nominate')?.errors, []);
+  });
+
+  test('ready link removal deletes ==Gallery== sections pointing to /Gallery or the replacement image category', async () => {
+    const plan = await planGalleryCleanup(wiki(), profile, ['GalleryLinked/Gallery', 'CategoryLinked/Gallery'], { placementsReady: true });
+    const unlinks = plan.entries.filter((entry) => entry.kind === 'page-unlink');
+    assert.deepEqual(unlinks.map((entry) => [entry.title, entry.usedBy]), [
+      ['GalleryLinked/Gallery', []],
+      ['CategoryLinked/Gallery', []],
+    ]);
+    assert.equal(plan.edits.find((item) => item.title === 'GalleryLinked')?.text, '{{Infobox|name=GalleryLinked}}\nIntro.\n\n==Story==\nText.');
+    assert.equal(plan.edits.find((item) => item.title === 'CategoryLinked')?.text, 'Intro.\n\n==Story==\nText.');
+    assert.deepEqual(plan.edits.find((item) => item.title === 'CategoryLinked')?.entries, [unlinks[1]!.id]);
   });
 
   test('every image missing its category is tagged, nominated or not, with one edit per file page', () => {
