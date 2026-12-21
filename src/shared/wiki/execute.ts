@@ -12,6 +12,8 @@ import { hasBotPolicy, parseProfile } from '../profile/profile.ts';
 import { checkProfileReview, loadReviewedFiles, type ReviewedFiles } from '../profile/review.ts';
 import type { BotSession } from './auth.ts';
 import { isDeepStrictEqual } from 'node:util';
+import { migrate } from '../../tasks/infobox-cleanup/migrate.ts';
+import { removeDuplicates } from '../../tasks/infobox-cleanup/plan.ts';
 import { placeImages } from '../wikitext/image-placement.ts';
 import { getFileInfo, getPages } from './read.ts';
 
@@ -51,6 +53,11 @@ function digest(text: string): string {
 function approvedEdit(edit: Edit, byId: Map<string, ManifestEntry>, pending: Set<string>, unlinkReady: boolean): boolean {
   if (!edit.entries.length || !edit.rewrites.length) return false;
   const entries = edit.entries.map((id) => byId.get(id));
+  if (entries.some(e => e?.kind === 'infobox-cleanup' || e?.kind === 'infobox-migration')) {
+    const entry = entries[0];
+    return entries.length === 1 && (entry?.kind === 'infobox-cleanup' || entry?.kind === 'infobox-migration') && entry.title === edit.title &&
+      entry.revid === edit.revid && entry.approved && !entry.errors.length;
+  }
   if (entries.some((e) => e?.kind === 'image-placement')) {
     const expected = [...byId.values()].filter((e) => e.kind === 'image-placement' && e.title === edit.title);
     return expected.length === entries.length && expected.every((entry, i) => entry === entries[i] &&
@@ -129,7 +136,7 @@ export function createPageExecutor(session: BotSession, options: Options = {}) {
     // Recheck forbidden templates. Creation and rename entries are excluded
     // before applying rules because this executor never acts on them.
     const allowed = snapshot.entries.filter((e) => e.kind === 'category-tag' || e.kind === 'file-nominate' ||
-      e.kind === 'image-placement' || e.kind === 'page-nominate' || e.kind === 'page-unlink');
+      e.kind === 'infobox-migration' || e.kind === 'infobox-cleanup' || e.kind === 'image-placement' || e.kind === 'page-nominate' || e.kind === 'page-unlink');
     const checked = applyRules({ ...snapshot, entries: allowed }, profile.rules, () => '');
     const byId = new Map(checked.entries.map((e) => [e.id, e]));
     const pendingCategories = new Set(snapshot.entries.filter((e) => e.kind === 'page-create').map((e) => e.title));
@@ -165,6 +172,9 @@ export function createPageExecutor(session: BotSession, options: Options = {}) {
     };
 
     const byTitle = new Map(selected.map((edit) => [edit.title, edit]));
+    // Resolve localized names and aliases with MediaWiki's namespace table.
+    // Template source and documentation are published by the operator.
+    if (selected.some(edit => edit.title.includes(':'))) await query(client.getSiteInfo());
     const targets = action === 'edit' ? selected : previous.toReversed()
       .filter((r) => r.action === 'edit' && r.status === 'verified' && last.get(r.title) === r)
       .map((r) => byTitle.get(r.title)).filter((e): e is Edit => e !== undefined);
@@ -172,6 +182,10 @@ export function createPageExecutor(session: BotSession, options: Options = {}) {
       const prior = last.get(edit.title);
       const before = action === 'undo' ? prior?.after : edit.revid;
       if (!before) throw new Error('Missing base revision.');
+      if (edit.title.includes(':') && new client.Title(edit.title).getNamespaceId() === 10) {
+        await log(edit, before, 'skipped', { reason: 'template code requires manual publication' });
+        continue;
+      }
       if (action === 'edit' && prior?.status === 'verified') {
         await log(edit, before, 'skipped', { reason: 'already processed' });
         continue;
@@ -190,6 +204,32 @@ export function createPageExecutor(session: BotSession, options: Options = {}) {
       }
       if (action === 'edit') {
         const placements = edit.entries.map((id) => byId.get(id)).filter((e) => e?.kind === 'image-placement');
+        const cleanup = byId.get(edit.entries[0]!);
+        if (cleanup?.kind === 'infobox-migration') {
+          const { operation } = cleanup.migration;
+          if ((operation.kind === 'article' || operation.kind === 'retireRows') && operation.fields.length) {
+            const fields = await query(getPages(client, operation.fields.map(f => f.title)));
+            if (operation.fields.some((f, i) => fields[i]?.title !== f.title || fields[i]?.revid !== f.revid)) {
+              await log(edit, before, 'skipped', { reason: 'missing or changed field article' });
+              continue;
+            }
+          }
+          const change = migrate(client, edit.title, page.content, cleanup.migration);
+          if (change.text !== edit.text || !isDeepStrictEqual(change.rewrites, edit.rewrites)) {
+            throw new Error('Unexpected changes outside the reviewed infobox migration.');
+          }
+        }
+        if (cleanup?.kind === 'infobox-cleanup') {
+          const [target] = await query(getPages(client, [cleanup.destination]));
+          if (!target?.exists || target.title !== cleanup.destination || target.revid !== cleanup.destinationRevision || !target.content) {
+            await log(edit, before, 'skipped', { reason: 'missing or changed destination' });
+            continue;
+          }
+          const change = removeDuplicates(client, cleanup, page.content, target.content);
+          if (change.text !== edit.text || !isDeepStrictEqual(change.rewrites, edit.rewrites)) {
+            throw new Error('Unexpected changes outside the approved infobox cleanup.');
+          }
+        }
         if (placements.length) {
           const planned = placeImages(page.content, edit.title, placements);
           if (planned.text !== edit.text || !isDeepStrictEqual(planned.rewrites, edit.rewrites)) {
@@ -208,7 +248,9 @@ export function createPageExecutor(session: BotSession, options: Options = {}) {
       }
       const original = digest(page.content);
       const kinds = new Set(edit.entries.map((id) => byId.get(id)?.kind));
-      const task = kinds.has('image-placement') ? 'Place images'
+      const task = kinds.has('infobox-migration') ? 'Retire game-specific location infobox details in favor of gameplay coverage'
+        : kinds.has('infobox-cleanup') ? 'Remove infobox details duplicated on the linked gameplay page'
+        : kinds.has('image-placement') ? 'Place images'
         : kinds.has('page-unlink') ? 'Remove gallery links'
         : kinds.has('page-nominate') || kinds.has('file-nominate') ? 'Nominate for deletion'
         : 'Update image categories';

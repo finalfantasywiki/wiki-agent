@@ -134,6 +134,15 @@ export function renderManifest(manifest: Manifest, options: RenderOptions = {}):
     }
   }
 
+  for (const e of of('infobox-migration')) {
+    out.push(e.id + ' ' + mark(e) + ' ' + escapeHtml(e.title) + ' — ' + e.migration.game + ' ' + e.migration.operation.kind, '');
+  }
+  const cleanups = of('infobox-cleanup');
+  if (cleanups.length) {
+    out.push('## Infobox cleanup', '', '| ID | Approved | Article | Linked page | Parameters | Issues |', '|---|---|---|---|---|---|');
+    for (const e of cleanups) out.push(row([e.id, mark(e), e.title, e.destination, e.parameters.join(', '), codes(e)]));
+    out.push('');
+  }
   if (placements.length) {
     out.push('## Image placements', '', '| ID | Approved | Destination | Revision | Layout and image | Issues |', '|---|---|---|---|---|---|');
     for (const entry of placements) out.push(row([entry.id, mark(entry), entry.title, String(entry.revid), (entry.layout ?? 'gallery') + ' · ' + escapeHtml(entry.line), codes(entry)]));
@@ -215,6 +224,8 @@ function summary(manifest: Manifest): string[] {
     'file-delete': 'Deletions',
     'file-nominate': 'Nominated for deletion',
     'page-create': 'Pages to create',
+    'infobox-migration': 'Infobox migration',
+    'infobox-cleanup': 'Infobox cleanup',
     'image-placement': 'Image placements',
     'page-nominate': 'Pages to nominate for deletion',
     'page-unlink': 'Incoming links to remove',
@@ -222,7 +233,7 @@ function summary(manifest: Manifest): string[] {
     'category-tag': 'Category tags',
   };
   const lines = ['| | Entries | Approved | With errors |', '|---|---|---|---|'];
-  for (const kind of ['question', 'category-rename', 'file-rename', 'file-delete', 'file-nominate', 'page-create', 'image-placement', 'page-nominate', 'page-unlink', 'page-delete', 'category-tag'] as const) {
+  for (const kind of ['question', 'category-rename', 'file-rename', 'file-delete', 'file-nominate', 'page-create', 'infobox-migration', 'infobox-cleanup', 'image-placement', 'page-nominate', 'page-unlink', 'page-delete', 'category-tag'] as const) {
     const count = counts.get(kind);
     if (count === undefined) continue;
     lines.push(kind === 'question' ? row([label[kind], String(count.total), '', '']) : row([label[kind], String(count.total), String(count.approved), String(count.withErrors)]));

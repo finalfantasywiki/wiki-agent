@@ -56,6 +56,8 @@ Notes on `mwn`: its `read()` / `massQuery()` batch titles but don't follow conti
 
 ## Wiki safety
 
+Give the operator template and documentation code and diffs to publish from their public account. Never use the bot to edit or undo pages in the Template namespace.
+
 - **Phase 1 currently permits login checks only when requested.** Keep authenticated sessions separate from planning. No API call that edits, moves, uploads, or deletes.
 - Approve each image placement separately. Save one edit per existing article only after verifying the base revision, all approvals and every file checksum.
 - Gallery cleanup only nominates files, galleries, talk pages and redirects for administrator review. Keep incoming links until replacement categories exist and the operator confirms placements are ready. The FF Wiki bot deliberately lacks deletion rights.

@@ -8,6 +8,9 @@ import { buildManifest, carryApprovals, setApproval, type ImagePlacementInput } 
 import { loadProfile } from '../../../src/shared/profile/profile.ts';
 import { reviewText } from '../../../src/shared/profile/review.ts';
 import { createPageExecutor } from '../../../src/shared/wiki/execute.ts';
+import { planCleanup } from '../../../src/tasks/infobox-cleanup/plan.ts';
+import { planMigration } from '../../../src/tasks/infobox-cleanup/migrate.ts';
+import { SITEINFO } from '../../helpers/siteinfo.ts';
 import { fakeWiki } from '../../helpers/fake-wiki.ts';
 
 const profile = {
@@ -43,6 +46,7 @@ async function setup(original = 'Original') {
   const delays: number[] = [];
   const controls = { sha1: 'a'.repeat(40), fail: '', corrupt: false };
   const client = fakeWiki((params) => {
+    if (params.get('meta') === 'siteinfo') return SITEINFO;
     if (params.get('action') === 'query') {
       const title = params.get('titles')!;
       if (params.has('iiprop')) return { query: { pages: title.split('|').map((name) => ({ title: name, imageinfo: [{ sha1: controls.sha1 }] })) } };
@@ -327,4 +331,170 @@ test('grouped layouts preserve file order, reject conflicting anchors and guard 
   assert.ok(block.edits[0]!.text.startsWith('<gallery>\nArt.png|Art.\n</gallery>'));
   const gallery = placementPlan(placement, { ...placement, file: second.file, line: 'Art.png|Card [chi].' });
   assert.ok(gallery.edits[0]!.text.includes('Hero sprites.png|Sprites.\nArt.png|Card [chi].'));
+});
+
+const sourceBox = '{{Infobox place\n|field 1=Town field\n|items=* [[A|B]]\n|quests=Find it\n|map=Map.png\n}}\nBody';
+const targetBox = '{{Infobox area\n|items=*[[A|B]]\n|quests=Find it\n}}';
+
+async function cleanup(source = sourceBox, destination = targetBox) {
+  const fixture = await setup(source);
+  fixture.state.set('Town field', { revid: 9, content: destination });
+  const manifest = planCleanup(fixture.session.client, profile.name, [{
+    source: { title: pages[0]!, content: source, exists: true, revid: 10, timestamp },
+    destination: { title: 'Town field', content: destination, exists: true, revid: 9, timestamp },
+    template: 'Infobox place', destinationTemplate: 'Infobox area', linkParameter: 'field 1', parameters: ['items', 'quests'],
+  }]);
+  return { ...fixture, manifest, approved: setApproval(manifest, ['b1'], true) };
+}
+
+test('infobox cleanup preserves the link and other fields, requires approval and supports undo', async () => {
+  const { executor, manifest, approved, state, writes } = await cleanup();
+  assert.equal((await executor.executeBatch(manifest))[0]?.status, 'skipped');
+  assert.equal(writes.length, 0);
+  assert.equal((await executor.executeBatch(approved))[0]?.status, 'verified');
+  assert.equal(state.get(pages[0]!)?.content, '{{Infobox place\n|field 1=Town field\n|map=Map.png\n}}\nBody');
+  assert.equal((await executor.undo(approved))[0]?.status, 'verified');
+  assert.equal(state.get(pages[0]!)?.content, sourceBox);
+});
+
+test('infobox cleanup rejects stale destinations and unrelated edits', async () => {
+  const { executor, approved, state, writes } = await cleanup();
+  const target = state.get('Town field')!;
+  target.revid++;
+  assert.equal((await executor.executeBatch(approved))[0]?.reason, 'missing or changed destination');
+  target.revid--;
+  approved.edits[0]!.text += 'Extra';
+  await assert.rejects(executor.executeBatch(approved), /outside the approved infobox/);
+  assert.equal(writes.length, 0);
+});
+
+test('cleanup refuses ambiguous, context-dependent, unlinked or different values', async () => {
+  await assert.rejects(cleanup(sourceBox + sourceBox), /unique infobox/);
+  await assert.rejects(cleanup(sourceBox.replace('Town field', 'Other')), /Invalid destination/);
+  await assert.rejects(cleanup(sourceBox, targetBox.replace('Find it', 'Different')), /different/);
+  await assert.rejects(cleanup(sourceBox.replace('Find it', '[[#Here]]'), targetBox.replace('Find it', '[[#Here]]')), /context-dependent/);
+});
+
+
+const town = '{{Infobox place\n|game items=Ring\n|game quests=Go\n|game2 items=Gem\n}}\nGameplay in town.';
+async function migration() {
+  const fixture = await setup(town);
+  fixture.state.set('Field', { content: 'Ring, Go', revid: 3 });
+  const manifest = planMigration(fixture.session.client, profile.name, [{
+    page: { title: pages[0]!, revid: 10, timestamp, content: town, exists: true },
+    spec: { template: 'Infobox place', prefix: 'game', game: 'GAME', operation: {
+      kind: 'article', fields: [{ title: 'Field', revid: 3 }],
+      prose: { after: 'Gameplay in town.', sentence: 'Find the ring.' },
+    } },
+  }]);
+  return { ...fixture, manifest, approved: setApproval(manifest, ['m1'], true) };
+}
+
+test('game migration keeps other tabs, adds the link and supports undo', async () => {
+  const { executor, manifest, approved, state } = await migration();
+  assert.equal((await executor.executeBatch(manifest))[0]?.status, 'skipped');
+  assert.equal((await executor.executeBatch(approved))[0]?.status, 'verified');
+  assert.equal(state.get(pages[0]!)?.content, '{{Infobox place\n|game2 items=Gem\n|field 1=Field\n|field game 1=GAME\n}}\nGameplay in town. Find the ring.');
+  assert.equal((await executor.undo(approved))[0]?.status, 'verified');
+  assert.equal(state.get(pages[0]!)?.content, town);
+});
+
+test('game migration skips changed targets and rejects altered text and implicit approval transfer', async () => {
+  const { executor, approved, manifest, writes, state } = await migration();
+  const target = state.get('Field')!;
+  target.revid++;
+  assert.equal((await executor.executeBatch(approved))[0]?.status, 'skipped');
+  target.revid--;
+  approved.edits[0]!.text += 'extra';
+  await assert.rejects(executor.executeBatch(approved), /outside the reviewed/);
+  assert.equal(writes.length, 0);
+  const e = manifest.entries[0]!;
+  if (e.kind !== 'infobox-migration' || e.migration.operation.kind !== 'article') assert.fail();
+  e.migration.operation.fields[0]!.revid++;
+  const carried = carryApprovals(approved, manifest).entries[0]!;
+  assert.ok(carried.kind === 'infobox-migration' && !carried.approved);
+});
+
+test('game migration restricts template and documentation changes to one release', async () => {
+  const { session } = await setup();
+  const title = 'Template:Infobox place';
+  const section = '<section><group name="GAME"><data source="game items"/><data source="game enemies"/><data source="game quests"/></group></section>\n';
+  const rest = '<section>Other game</section>\n</panel>';
+  const header = '<panel name="Series">\n';
+  const spec = { template: 'Infobox place', game: 'GAME', prefix: 'game' };
+  const page = { title, timestamp, exists: true, revid: 8, content: header + section + rest };
+  const op = { kind: 'section' as const, panel: 'Series' };
+  const plan = planMigration(session.client, profile.name, [
+    { page, spec: { ...spec, operation: op } },
+    { page: { ...page, title: title + '/doc', content: '|game items=\n|game enemies=\n|game quests=\n**<code>game</code>\nKeep' },
+      spec: { ...spec, operation: { kind: 'documentation' } } },
+  ]);
+  assert.deepEqual(plan.edits.map(e => e.text), [header + rest, 'Keep']);
+  assert.throws(() => planMigration(session.client, profile.name, [{ page: { ...page, title: 'Other' }, spec: { ...spec, operation: op } }]), /Wrong template/);
+});
+
+test('panel cleanup keeps other series, limits insertions to Gameplay and pins links', async () => {
+  const source = town + '\n== Gameplay ==\nA ring.\n== History ==\nText';
+  const { executor, session, state } = await setup(source);
+  state.set('Town field', { revid: 5, content: 'Town' });
+  const addition = { offset: source.split('}}')[1]!.indexOf('A ring.'), text: 'Find the gem.\n' };
+  const op = { kind: 'retireRows' as const, prefixes: ['game2'], additions: [addition],
+    fields: [{ slot: 1, title: 'Town field', value: 'Town field', revid: 5, game: 'GAME2' }] };
+  const planPanel = () => planMigration(session.client, profile.name, [{
+    page: { title: pages[0]!, revid: 10, timestamp, content: source, exists: true },
+    spec: { template: 'Infobox place', prefix: 'game', game: 'GAME', operation: op },
+  }]);
+  const m = planPanel();
+  assert.match(m.edits[0]!.text, /game items=Ring/);
+  assert.doesNotMatch(m.edits[0]!.text, /game2 items/);
+  assert.match(m.edits[0]!.text, /Find the gem.\nA ring/);
+  addition.offset = 1;
+  assert.throws(planPanel, /Outside Gameplay/);
+  state.get('Town field')!.revid++;
+  assert.equal((await executor.executeBatch(setApproval(m, ['m1'], true)))[0]?.status, 'skipped');
+});
+
+test('panel removal requires every expected parameter and the exact panel name', async () => {
+  const { session } = await setup();
+  const block = '<panel name="GAME"><data source="a items"/><data source="a enemies"/><data source="a quests"/></panel>';
+  const operation = { kind: 'retirePanel' as const, prefixes: ['a'], blocks: [block] };
+  const planPanel = () => planMigration(session.client, profile.name, [{
+    page: { title: 'Template:Infobox place', revid: 10, timestamp, content: block + 'Keep', exists: true },
+    spec: { template: 'Infobox place', prefix: 'game', game: 'GAME', operation },
+  }]);
+  assert.equal(planPanel().edits[0]!.text, 'Keep');
+  operation.prefixes.push('other');
+  assert.throws(planPanel, /Unexpected panel/);
+});
+
+test('panel documentation removes only reviewed examples and matching release labels', async () => {
+  const { session } = await setup();
+  const usage = '<!--GAME example-->\n|game items=\n|game quests=\n';
+  const list = '*Games\n**<code>game</code> Game\n';
+  const operation = { kind: 'retirePanelDoc' as const, prefixes: ['game'], blocks: [usage, list] };
+  const planDoc = () => planMigration(session.client, profile.name, [{
+    page: { title: 'Template:Infobox place/doc', revid: 1, timestamp, content: usage + 'Keep\n' + list + 'Other', exists: true },
+    spec: { template: 'Infobox place', prefix: 'game', game: 'GAME', operation },
+  }]);
+  assert.equal(planDoc().edits[0]!.text, 'Keep\nOther');
+  operation.blocks[0] += 'Keep\n';
+  assert.throws(planDoc, /Unexpected panel documentation/);
+});
+
+test('approved template and documentation edits are handed off while article edits continue', async () => {
+  const { executor, writes, state } = await setup();
+  const manifest = plan();
+  for (const [i, title] of ['Template:Infobox place', 'template:Infobox_place/doc'].entries()) {
+    const id = 'manual' + i;
+    const ref = manifest.edits[0]!;
+    state.set(title, { content: 'Original', revid: 10 });
+    manifest.entries.push({ kind: 'page-nominate', id, title, reason: 'Example', approved: true, errors: [], warnings: [] });
+    manifest.edits.push({ ...ref, title, entries: [id],
+      diff: createPatch(title, 'Original\n', ref.text + '\n', 'revision 10', 'planned'),
+      rewrites: ref.rewrites.map(r => ({ ...r, from: title })) });
+  }
+  const result = await executor.executeBatch(manifest);
+  assert.deepEqual(result.map(r => r.status), ['verified', 'verified', 'skipped', 'skipped']);
+  assert.ok(result.slice(2).every(r => r.reason === 'template code requires manual publication'));
+  assert.deepEqual(writes.map(w => w.get('title')), pages);
 });
